@@ -32,4 +32,6 @@ UMAT/Abaqus 및 논문 작성 참고 GitHub 저장소 목록, 시작 체크리�
 - 순수 표준 라이브러리로 작성한다 (numpy/scipy 의존성 없음). 로컬 PC에서 clone 즉시 동작해야 한다.
 - 시세 조회는 MCP 커넥터가 담당하고, `trading/`은 계산만 한다. 이 패키지에 네트워크 호출을 넣지 않는다.
 - 계산 로직 수정 시 `python3 -m unittest discover -s trading/tests -t .`를 반드시 통과시킨다.
-- 설정과 데이터 소스의 한계는 [`docs/trading/setup.md`](docs/trading/setup.md) 참고.
+- 주 데이터 소스는 **한국투자증권 MCP**다. 셋업은 [`docs/trading/kis-setup.md`](docs/trading/kis-setup.md),
+  어댑터는 `trading/kis.py`. 대안인 Alpha Vantage는 [`docs/trading/setup.md`](docs/trading/setup.md) 참고.
+- 한투 경로는 **로컬 PC의 Claude Code CLI에서만 동작**한다. 원격 컨테이너는 증권사 API 호스트가 차단돼 있다.
