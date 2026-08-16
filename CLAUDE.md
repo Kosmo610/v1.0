@@ -21,3 +21,17 @@ Abaqus UMAT 서브루틴 개발, 파라미터 피팅을 통한 논문 재현 검
 Claude Code 기능 구분(CLAUDE.md/스킬/서브에이전트/MCP/훅/플러그인), Superpowers 플러그인 활용법,
 UMAT/Abaqus 및 논문 작성 참고 GitHub 저장소 목록, 시작 체크리스트는
 [`docs/research-setup-guide.md`](docs/research-setup-guide.md)에 정리되어 있다.
+
+# 별도 트랙: 주식·옵션 분석 (`trading/`)
+
+`trading/` 패키지와 `docs/trading/`, `.claude/skills/market-analysis/`는 **UMAT/CMC 연구와
+무관한 별도 작업**이다. 미국 주식 차트분석·옵션분석용 계산 라이브러리이며 위의 연구 규칙
+(Abaqus, 파라미터 피팅 등)이 적용되지 않는다. 서로 의존하지 않으므로 한쪽 작업이 다른 쪽에
+영향을 주지 않는다.
+
+- 순수 표준 라이브러리로 작성한다 (numpy/scipy 의존성 없음). 로컬 PC에서 clone 즉시 동작해야 한다.
+- 시세 조회는 MCP 커넥터가 담당하고, `trading/`은 계산만 한다. 이 패키지에 네트워크 호출을 넣지 않는다.
+- 계산 로직 수정 시 `python3 -m unittest discover -s trading/tests -t .`를 반드시 통과시킨다.
+- 주 데이터 소스는 **한국투자증권 MCP**다. 셋업은 [`docs/trading/kis-setup.md`](docs/trading/kis-setup.md),
+  어댑터는 `trading/kis.py`. 대안인 Alpha Vantage는 [`docs/trading/setup.md`](docs/trading/setup.md) 참고.
+- 한투 경로는 **로컬 PC의 Claude Code CLI에서만 동작**한다. 원격 컨테이너는 증권사 API 호스트가 차단돼 있다.
