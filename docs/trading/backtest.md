@@ -123,6 +123,46 @@ def my_setup(panel, i):
   비율 수수료는 `commission_pct`(매수·매도 양쪽)를 쓴다.
   `cfg.round_trip_cost_pct`가 한 번 사고파는 총비용을 %로 알려준다.
 
+## 후보군 일괄 검증 (`trading/batch.py`)
+
+종목 하나의 성적은 그 종목의 사연에 좌우된다. 규칙을 평가하려면 후보군 전체(거래대금
+상위 30개 이내)에 같은 규칙을 돌리고 표본을 모아야 한다. 로컬 PC에서의 순서:
+
+1. **후보군 뽑기** — KIS `volume_rank`를 `FID_BLNG_CLS_CODE="3"`(거래금액순)으로 호출해
+   상위 30개 종목코드(`mksc_shrn_iscd`)를 받는다.
+2. **일봉 수집** — 종목마다 `inquire-daily-itemchartprice`로 3년치(100봉씩 나눠서)를 받아
+   `bars_from_domestic_daily()`로 변환한다.
+3. **일괄 실행**:
+
+```python
+from trading.batch import format_batch_report, pooled_random_baseline, run_batch
+from trading.kis import check_domestic_bars
+
+results = run_batch(
+    bars_by_code,                 # {"005930": bars, ...}
+    entry=trend_pullback,
+    config=cfg,
+    min_value=10_000_000_000,     # 진입 시점 20일 평균 거래대금 100억 미만이면 신호 무시
+    check_bars=check_domestic_bars,
+)
+baseline = pooled_random_baseline(bars_by_code, results, cfg, min_value=10_000_000_000)
+print(format_batch_report(results, baseline, cfg))
+```
+
+알아둘 것:
+
+- **"지금의 상위 30개"로 과거를 검증하는 것 자체가 선택 편향이다.** 최근에 오른 종목이
+  뽑히므로 성적이 실제보다 좋게 나온다. `min_value`가 진입 "시점"의 유동성을 확인해
+  부분 보정하지만, 완전한 해결책은 없다 — 리포트가 이 경고를 머리에 박아 둔다.
+- **하한가 접촉 손절을 따로 센다.** 손절로 끝난 트레이드 중 청산일 저가가 가격제한폭
+  근처였던 건수(`stops_near_limit_down`)는 "검증기는 손절가 체결로 계산했지만 실제로는
+  못 팔았을 수 있는" 트레이드다. 이 수가 크면 실제 손실은 검증보다 크다.
+- 합산 통계는 **R 배수만** 모은다. 금액 손익은 종목별로 따로 계산된 것이라 합치면
+  동시 보유를 무시한 왜곡이 된다. 합산 연속손실도 진입일 순서 근사치다.
+- 무작위 비교(`pooled_random_baseline`)는 종목별이 아니라 **전 종목 합산**으로 한다.
+  트레이드가 몇 건 안 되는 종목의 개별 백분위는 소음이기 때문이다. 무작위 쪽에도
+  유동성 조건을 똑같이 건다.
+
 ## 이 도구가 보장하지 않는 것
 
 - 종목 하나의 과거 한 구간 기록일 뿐이고 미래 수익과는 무관하다.
