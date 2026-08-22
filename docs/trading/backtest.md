@@ -59,8 +59,10 @@ def my_setup(panel, i):
 | `trend_pullback()` | ADX ≥ 25, EMA50 > EMA200 | 단기선까지 눌렸지만 중기선은 지키는 자리 |
 | `range_reversal()` | ADX < 20 | %B ≤ 0.05, RSI ≤ 30인 밴드 하단 |
 
-`panel` 키: `open/high/low/close/volume/date`, `ema_fast(20)/ema_mid(50)/ema_slow(200)`,
-`atr`, `adx/plus_di/minus_di`, `bb_upper/middle/lower/percent_b/bandwidth`, `rsi`.
+`panel` 키: `open/high/low/close/volume/value/date`, `ema_fast(20)/ema_mid(50)/ema_slow(200)`,
+`sma_5/10/20/60/120/240`(국내 차트 관례 단순이평), `atr`, `adx/plus_di/minus_di`,
+`bb_upper/middle/lower/percent_b/bandwidth`, `rsi`. `attach_index()` 후에는
+`index_close/rs_line/rs_ma`가 추가된다.
 
 ## 체결 규칙 — 백테스트가 거짓말하는 네 지점
 
@@ -122,6 +124,45 @@ def my_setup(panel, i):
   손익이 아니라 **매도 금액 전체**에 붙으므로 손실 난 거래에서도 나간다.
   비율 수수료는 `commission_pct`(매수·매도 양쪽)를 쓴다.
   `cfg.round_trip_cost_pct`가 한 번 사고파는 총비용을 %로 알려준다.
+
+## 지수 상대강도와 이평선 접점
+
+**상대강도**는 "종목이 시장보다 강한가"다. 종목 종가 ÷ 지수 종가(`rs_line`)가 오르면 시장을
+이기고 있는 것이다. **이평선 접점**은 "눌림이 어디서 멈추기 쉬운가"다 — 많은 참가자가 같은
+선(20/60/120일선)을 보고 주문을 걸기 때문이다.
+
+```python
+from trading.backtest import attach_index, near_ma, outperforms_index, touched_mas, trend_pullback_rs
+from trading.kis import bars_from_domestic_index
+
+# 지수 일봉: inquire-daily-indexchartprice, 시장구분 "U",
+# 업종코드 코스피 종합 "0001" / 코스닥 종합 "1001" (전체 목록은 KIS 포탈 FAQ 업종코드 파일)
+index_bars = bars_from_domestic_index(index_rows)
+
+panel = build_panel(bars)
+attach_index(panel, index_bars)        # 날짜로 맞춰 rs_line/rs_ma를 붙인다
+
+outperforms_index(panel, i, lookback=20)   # 최근 20일 종목 수익률 > 지수 수익률인가
+near_ma(panel, i, 60, band_atr=0.5)        # i번 봉이 60일선 부근인가 (ATR 배수 기준)
+touched_mas(panel, i)                      # 접점에 있는 선 목록 (기록용)
+
+result = run(panel, trend_pullback_rs, cfg)   # 눌림 + 상대강도 + 이평 접점 결합 셋업
+```
+
+`trend_pullback_rs()`는 기본 눌림목에 두 조건을 더한 것이다: (1) 최근 20일 지수보다 강했고
+(2) 눌린 자리가 20일선 또는 60일선 부근일 것. 접점 판정은 절대 %가 아니라 **ATR 배수**다 —
+종목마다 하루 변동폭이 달라서, 같은 1%도 조용한 종목에는 멀고 급한 종목에는 가깝기 때문이다.
+
+주의할 것:
+
+- **지수는 날짜로 붙는다.** 순번으로 zip하면 거래정지 하루로 이후 전체가 어긋난다.
+  `attach_index()`가 날짜 매칭을 하고, 절반도 안 겹치면(지수 코드·기간 오류) 오류를 낸다.
+- **지수를 안 붙이고 `trend_pullback_rs`를 부르면 오류다.** 조건을 조용히 건너뛰면 검증
+  결과가 다른 의미가 되기 때문에 일부러 막았다.
+- **조건이 늘면 표본이 준다.** 30건 미만 경고가 뜨면 후보 종목이나 기간을 늘린다. 조건을
+  하나씩 빼가며 성적이 좋은 조합을 고르는 것은 과최적화다 — 조건은 근거로 정하고, 검증은
+  기본 눌림목 대(對) 확장판 **두 개를 나란히** 돌려 비교하는 데까지만 쓴다.
+- 지수 bars에는 `check_domestic_bars()`를 쓰지 않는다 (지수에는 가격제한폭이 없다).
 
 ## 후보군 일괄 검증 (`trading/batch.py`)
 

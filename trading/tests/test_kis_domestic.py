@@ -158,3 +158,47 @@ class TestCheckDomesticBars(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBarsFromDomesticIndex(unittest.TestCase):
+    def _row(self, date, o, h, l, c):
+        return {
+            "stck_bsop_date": date,
+            "bstp_nmix_oprc": str(o),
+            "bstp_nmix_hgpr": str(h),
+            "bstp_nmix_lwpr": str(l),
+            "bstp_nmix_prpr": str(c),
+            "acml_vol": "1000",
+        }
+
+    def test_index_fields_are_mapped_and_sorted(self):
+        from trading.kis import bars_from_domestic_index
+        rows = [
+            self._row("20260103", 2510.0, 2520.0, 2500.0, 2515.0),
+            self._row("20260102", 2490.0, 2505.0, 2480.0, 2500.0),
+        ]
+        bars = bars_from_domestic_index(rows)
+        self.assertEqual(bars["date"], ["20260102", "20260103"])
+        self.assertEqual(bars["close"], [2500.0, 2515.0])
+        self.assertEqual(bars["open"], [2490.0, 2510.0])
+
+    def test_stock_fields_rejected_with_message(self):
+        from trading.kis import bars_from_domestic_index
+        with self.assertRaises(ValueError) as cm:
+            bars_from_domestic_index([{"stck_bsop_date": "20260101", "stck_clpr": "100"}])
+        self.assertIn("bstp_nmix_prpr", str(cm.exception))
+
+    def test_feeds_attach_index(self):
+        from trading.backtest import attach_index, build_panel
+        from trading.kis import bars_from_domestic_index
+        idx = bars_from_domestic_index(
+            [self._row(f"202601{d:02d}", 2500, 2510, 2490, 2500 + d) for d in range(1, 11)]
+        )
+        stock = {
+            "date": idx["date"],
+            "open": [100.0] * 10, "high": [101.0] * 10,
+            "low": [99.0] * 10, "close": [100.0] * 10,
+            "volume": [1.0] * 10, "value": [1.0] * 10,
+        }
+        panel = attach_index(build_panel(stock), idx)
+        self.assertAlmostEqual(panel["rs_line"][0], 100.0 / 2501.0)

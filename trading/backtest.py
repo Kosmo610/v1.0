@@ -33,7 +33,7 @@ import random
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Sequence
 
-from .indicators import adx, atr, bollinger, ema, rsi
+from .indicators import adx, atr, bollinger, ema, rsi, sma
 
 # 진입/청산 신호. (패널, 봉 인덱스) -> bool. 인덱스 i까지의 정보만 봐야 한다.
 Signal = Callable[[dict[str, Any], int], bool]
@@ -70,6 +70,7 @@ def build_panel(
     adx_period: int = 14,
     bb_period: int = 20,
     rsi_period: int = 14,
+    ma_periods: Sequence[int] = (5, 10, 20, 60, 120, 240),
 ) -> dict[str, Any]:
     """OHLCV에 지표를 한 번만 붙여 둔 계산 패널을 만든다.
 
@@ -78,6 +79,10 @@ def build_panel(
     항상 같은 봉을 가리킨다.
 
     `slow`(기본 200)만큼의 워밍업이 필요하므로 250봉 미만이면 신호가 거의 나오지 않는다.
+
+    `ma_periods`는 국내 차트 관례의 단순이평 세트(5/10/20/60/120/240일선)로, `sma_{기간}`
+    키로 들어간다. HTS에서 보는 선과 같은 값을 쓰기 위해 지수이평이 아니라 단순이평이다.
+    240일선까지 쓰려면 일봉이 300봉 이상 필요하다.
     """
     for key in ("open", "high", "low", "close"):
         if key not in bars:
@@ -113,6 +118,8 @@ def build_panel(
         "bb_percent_b": bb["percent_b"],
         "bb_bandwidth": bb["bandwidth"],
         "rsi": rsi(c, rsi_period),
+        # 국내 차트 관례의 단순이평 세트. near_ma()/touched_mas()가 이 키를 읽는다.
+        **{f"sma_{p}": sma(c, p) for p in ma_periods},
     }
 
 
@@ -151,6 +158,150 @@ def range_reversal(panel: dict[str, Any], i: int, adx_max: float = 20.0) -> bool
     if not _ready(a, pb, r):
         return False
     return a < adx_max and pb <= 0.05 and r <= 30.0
+
+
+# ---------------------------------------------------------------------------
+# 지수 상대강도와 이평선 접점.
+#
+# 상대강도(RS)는 "종목이 시장보다 강한가"다. 종목 종가 / 지수 종가 비율이 오르면 시장을
+# 이기고 있는 것이다. 눌림 매매에서 이게 중요한 이유: 시장 전체가 끌어올린 종목은 시장이
+# 꺾이면 같이 꺾이지만, 시장보다 강하게 오르던 종목의 눌림은 그 종목을 사 모으는 쪽이
+# 있다는 뜻이라 되돌아올 확률 구조가 다르다.
+#
+# 이평선 접점은 "눌림이 어디서 멈추기 쉬운가"다. 많은 참가자가 같은 선(20/60/120일선)을
+# 보고 주문을 걸기 때문에 그 부근이 실제 매물대처럼 작동한다. 아무 데서나 산 눌림과
+# 주요 선 부근까지 눌린 자리를 구분해서 검증할 수 있어야 한다.
+# ---------------------------------------------------------------------------
+
+
+def attach_index(
+    panel: dict[str, Any],
+    index_bars: dict[str, Sequence],
+    rs_ma_period: int = 20,
+) -> dict[str, Any]:
+    """패널에 지수를 **날짜로 맞춰** 붙이고 상대강도 시계열을 만든다.
+
+    추가되는 키:
+    - `index_close` — 같은 날짜의 지수 종가 (그날 지수 자료가 없으면 None)
+    - `rs_line` — 종목 종가 / 지수 종가. 오르면 시장보다 강한 것
+    - `rs_ma` — rs_line의 단순이평(기본 20일). rs_line이 이 위에 있으면 강세 지속
+
+    **위치(순번)로 붙이지 않고 날짜로 붙인다.** 종목이 거래정지였던 날 등으로 두 시계열의
+    길이가 다를 수 있는데, 순번으로 zip하면 어긋난 날부터 모든 상대강도가 조용히 틀린다.
+    날짜가 절반도 안 맞으면 지수 코드가 틀렸거나 기간이 어긋난 것이므로 오류를 낸다.
+    """
+    if rs_ma_period < 1:
+        raise ValueError("rs_ma_period는 1 이상이어야 합니다")
+    idx_dates = [str(d) for d in (index_bars.get("date") or [])]
+    idx_closes = index_bars.get("close") or []
+    if len(idx_dates) != len(idx_closes) or not idx_dates:
+        raise ValueError("지수 bars에 date/close가 없거나 길이가 다릅니다")
+    by_date = {d: c for d, c in zip(idx_dates, idx_closes)}
+
+    dates = [str(d) for d in panel["date"]]
+    closes = panel["close"]
+    index_close: list[Optional[float]] = [by_date.get(d) for d in dates]
+
+    matched = sum(1 for v in index_close if v is not None)
+    if matched < len(dates) * 0.5:
+        raise ValueError(
+            f"종목과 지수의 날짜가 {matched}/{len(dates)}일만 겹칩니다. "
+            "지수 코드(코스피 0001/코스닥 1001)나 조회 기간이 어긋난 것입니다."
+        )
+
+    rs_line: list[Optional[float]] = [
+        closes[i] / index_close[i] if index_close[i] else None for i in range(len(dates))
+    ]
+
+    # rs_line에 None(지수 결측일)이 섞일 수 있어 지표 함수 대신 None-인지 롤링 평균을 쓴다.
+    rs_ma: list[Optional[float]] = [None] * len(dates)
+    for i in range(rs_ma_period - 1, len(dates)):
+        window = rs_line[i - rs_ma_period + 1 : i + 1]
+        if all(v is not None for v in window):
+            rs_ma[i] = sum(window) / rs_ma_period
+
+    panel["index_close"] = index_close
+    panel["rs_line"] = rs_line
+    panel["rs_ma"] = rs_ma
+    return panel
+
+
+def _require_rs(panel: dict[str, Any]) -> None:
+    if "rs_line" not in panel:
+        raise ValueError(
+            "상대강도 키가 없습니다. attach_index()로 지수를 먼저 붙여야 합니다 — "
+            "조건을 조용히 건너뛰면 검증 결과가 다른 의미가 되므로 오류로 막습니다."
+        )
+
+
+def outperforms_index(panel: dict[str, Any], i: int, lookback: int = 20) -> bool:
+    """최근 `lookback`일 동안 종목이 지수보다 강했는가.
+
+    rs_line이 lookback일 전보다 높으면 참 — "그 기간 종목 수익률 > 지수 수익률"과 같은
+    말이다. 자료가 없는 구간(워밍업·지수 결측)은 거짓으로 처리해 진입을 막는다.
+    """
+    _require_rs(panel)
+    if lookback < 1:
+        raise ValueError("lookback은 1 이상이어야 합니다")
+    if i < lookback:
+        return False
+    now, past = panel["rs_line"][i], panel["rs_line"][i - lookback]
+    return now is not None and past is not None and now > past
+
+
+def near_ma(panel: dict[str, Any], i: int, period: int, band_atr: float = 0.5) -> bool:
+    """i번 봉이 `period`일 단순이평 부근에 있는가.
+
+    "부근"의 정의: 그 봉의 고가~저가 범위가 이평선을 관통했거나, 종가가 이평선에서
+    ATR의 `band_atr`배 이내다. 절대 % 대신 ATR 배수를 쓰는 이유는 종목마다 하루
+    변동폭이 달라서다 — 같은 1%도 조용한 종목에는 멀고 급한 종목에는 가깝다.
+    """
+    key = f"sma_{period}"
+    if key not in panel:
+        available = sorted(int(k[4:]) for k in panel if k.startswith("sma_"))
+        raise ValueError(f"{period}일선이 패널에 없습니다. 있는 기간: {available}")
+    ma, a = panel[key][i], panel["atr"][i]
+    if ma is None or a is None:
+        return False
+    if panel["low"][i] <= ma <= panel["high"][i]:
+        return True
+    return abs(panel["close"][i] - ma) <= band_atr * a
+
+
+def touched_mas(
+    panel: dict[str, Any], i: int,
+    periods: Optional[Sequence[int]] = None,
+    band_atr: float = 0.5,
+) -> list[int]:
+    """i번 봉이 접점에 있는 이평선 기간 목록. 리포트·기록용."""
+    if periods is None:
+        periods = sorted(int(k[4:]) for k in panel if k.startswith("sma_"))
+    return [p for p in periods if near_ma(panel, i, p, band_atr)]
+
+
+def trend_pullback_rs(
+    panel: dict[str, Any], i: int,
+    adx_min: float = 25.0,
+    rs_lookback: int = 20,
+    support_mas: Sequence[int] = (20, 60),
+    band_atr: float = 0.75,
+) -> bool:
+    """눌림 매매 확장판: 추세 눌림 + 시장 대비 강세 + 주요 이평선 접점.
+
+    `trend_pullback()`에 두 조건을 더한다:
+    1. 최근 `rs_lookback`일 동안 지수보다 강했을 것 (시장이 끌어올린 눌림 제외)
+    2. 눌린 자리가 `support_mas` 중 한 선의 부근일 것 (아무 데서나의 눌림 제외)
+
+    `attach_index()`를 먼저 호출하지 않으면 오류다. 조건이 늘어난 만큼 신호 수가 줄어드니,
+    검증에서 표본 30건 미만 경고가 뜨면 후보 종목이나 기간을 늘려야 한다 — 조건을 하나씩
+    빼가며 성적을 비교해 좋은 쪽을 고르는 것은 과최적화다.
+    """
+    _require_rs(panel)
+    if not trend_pullback(panel, i, adx_min):
+        return False
+    if not outperforms_index(panel, i, rs_lookback):
+        return False
+    return any(near_ma(panel, i, p, band_atr) for p in support_mas)
 
 
 @dataclass

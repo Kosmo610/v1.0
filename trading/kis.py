@@ -388,6 +388,29 @@ _DOMESTIC_FIELDS = {
     "value": "acml_tr_pbmn",
 }
 
+# 업종 지수 일봉 `inquire-daily-indexchartprice` output2. 종가 자리가 "현재가(prpr)"다.
+# 코스피 종합은 업종코드 "0001", 코스닥 종합은 "1001" (시장구분 "U").
+# 업종코드 전체 목록은 KIS 포탈 FAQ의 업종코드 파일에서 확인한다.
+_INDEX_FIELDS = {
+    "date": "stck_bsop_date",
+    "open": "bstp_nmix_oprc",
+    "high": "bstp_nmix_hgpr",
+    "low": "bstp_nmix_lwpr",
+    "close": "bstp_nmix_prpr",
+    "volume": "acml_vol",
+    "value": "acml_tr_pbmn",
+}
+
+
+def bars_from_domestic_index(rows: Iterable[dict[str, Any]]) -> dict[str, list]:
+    """업종 지수(코스피 0001 / 코스닥 1001) 일봉 응답을 bars로 변환한다.
+
+    종목·지수 상대강도 계산(`backtest.attach_index()`)의 입력이다. 정렬·중복 제거·빈 행
+    처리 규칙은 `bars_from_domestic_daily()`와 같다. 지수에는 가격제한폭이 없으므로
+    `check_domestic_bars()`의 30% 검사는 지수 bars에 쓰지 않는다.
+    """
+    return _bars_from_rows(rows, _INDEX_FIELDS, "업종 지수 일봉")
+
 
 def bars_from_domestic_daily(rows: Iterable[dict[str, Any]]) -> dict[str, list]:
     """국내주식 일봉 응답을 `backtest.build_panel()`이 받는 형태로 변환한다.
@@ -405,31 +428,40 @@ def bars_from_domestic_daily(rows: Iterable[dict[str, Any]]) -> dict[str, list]:
     받은 rows에 알아볼 수 있는 필드가 하나도 없으면 빈 결과를 돌려주지 않고
     `ValueError`를 낸다. 빈 결과를 돌려주면 "조건에 맞는 종목이 없다"와 구분되지 않는다.
     """
+    return _bars_from_rows(rows, _DOMESTIC_FIELDS, "국내주식 일봉")
+
+
+def _bars_from_rows(
+    rows: Iterable[dict[str, Any]], fields: dict[str, str], label: str
+) -> dict[str, list]:
     parsed: dict[str, tuple] = {}
     seen_keys: set[str] = set()
 
     for row in rows:
         seen_keys.update(row.keys())
-        date = str(row.get(_DOMESTIC_FIELDS["date"], "")).strip()
-        o = _to_float(row.get(_DOMESTIC_FIELDS["open"]))
-        h = _to_float(row.get(_DOMESTIC_FIELDS["high"]))
-        l = _to_float(row.get(_DOMESTIC_FIELDS["low"]))
-        c = _to_float(row.get(_DOMESTIC_FIELDS["close"]))
+        date = str(row.get(fields["date"], "")).strip()
+        o = _to_float(row.get(fields["open"]))
+        h = _to_float(row.get(fields["high"]))
+        l = _to_float(row.get(fields["low"]))
+        c = _to_float(row.get(fields["close"]))
         if not date or None in (o, h, l, c) or c <= 0:
             continue  # 휴장일 등 빈 행
         # 같은 날짜가 여러 페이지에 걸쳐 오면 나중 것으로 덮어쓴다(값은 동일하다).
         parsed[date] = (
             o, h, l, c,
-            _to_float(row.get(_DOMESTIC_FIELDS["volume"])) or 0.0,
-            _to_float(row.get(_DOMESTIC_FIELDS["value"])) or 0.0,
+            _to_float(row.get(fields["volume"])) or 0.0,
+            _to_float(row.get(fields["value"])) or 0.0,
         )
 
     # 필드명 자체가 다를 때만 막는다. 필드는 맞는데 값이 비어 있는 경우(전 구간 휴장,
     # 조회 구간에 상장 전)는 정상적인 빈 결과이므로 오류가 아니다.
-    if seen_keys and not seen_keys & set(_DOMESTIC_FIELDS.values()):
+    # 판정 기준은 **가격 필드**다. 날짜 필드(stck_bsop_date)는 종목·지수 응답이 공유하므로
+    # 그것만 보고 통과시키면 종목 응답을 지수 변환기에 넣는 실수를 못 잡는다.
+    price_fields = {fields["open"], fields["high"], fields["low"], fields["close"]}
+    if seen_keys and not seen_keys & price_fields:
         raise ValueError(
-            "국내주식 일봉으로 해석할 수 있는 필드가 없습니다. "
-            f"기대한 필드: {sorted(_DOMESTIC_FIELDS.values())} / "
+            f"{label}으로 해석할 수 있는 필드가 없습니다. "
+            f"기대한 필드: {sorted(fields.values())} / "
             f"받은 필드: {sorted(seen_keys)}"
         )
 
