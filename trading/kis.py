@@ -3,6 +3,11 @@
 이 모듈도 네트워크를 타지 않는다. KIS MCP 서버나 사용자 스크립트가 받아온 dict/list를
 받아 변환만 한다.
 
+두 시장을 다룬다:
+- **해외주식·해외옵션** — 아래 함정 두 가지를 반드시 읽을 것
+- **국내주식 일봉** — `bars_from_domestic_daily()` / `check_domestic_bars()`
+  (파일 아래쪽 "국내주식 일봉" 절)
+
 KIS를 쓸 때 반드시 알아야 할 두 가지 (둘 다 조용히 틀린 값을 만든다):
 
 1. **해외옵션 시세는 소수점이 적용되지 않은 정수로 온다.** 종목마스터파일의 `sCalcDesz`
@@ -349,3 +354,159 @@ def _to_float(v: Any) -> Optional[float]:
         return float(str(v).replace(",", ""))
     except (TypeError, ValueError):
         return None
+
+
+# ---------------------------------------------------------------------------
+# 국내주식 일봉
+#
+# 검증한 응답 필드 (koreainvestment/open-trading-api @ b093e42):
+# - 국내주식기간별시세 `inquire-daily-itemchartprice` output2, 그리고
+#   국내주식 일자별 `inquire-daily-price` — 두 응답 모두 필드명이 같다:
+#   stck_bsop_date(영업일자), stck_oprc(시가), stck_hgpr(고가), stck_lwpr(저가),
+#   stck_clpr(종가), acml_vol(누적 거래량), acml_tr_pbmn(누적 거래대금)
+# ---------------------------------------------------------------------------
+
+# 국내주식 하루 가격제한폭(%). 정상 거래로는 이보다 큰 일간 변동이 나올 수 없으므로,
+# 초과하면 수정주가 미적용(액면분할·병합)을 의심하는 기준으로 쓴다.
+DOMESTIC_PRICE_LIMIT_PCT = 30.0
+
+# 기간별시세는 한 번에 최대 100봉만 준다. 3년치(약 750봉)를 받으려면 날짜 구간을
+# 바꿔가며 여러 번 호출하고, 그 결과를 전부 이 함수에 넘긴다(겹치는 날짜는 알아서 걸러진다).
+DOMESTIC_MAX_ROWS_PER_CALL = 100
+
+# 요청 파라미터 FID_ORG_ADJ_PRC 는 반드시 "0"(수정주가)이어야 한다. "1"(원주가)로 받으면
+# 액면분할일이 가짜 급락으로 잡혀서, 그 자리에서 손절이 체결된 것처럼 계산된다.
+DOMESTIC_ADJUSTED_PRICE_PARAM = "0"
+
+_DOMESTIC_FIELDS = {
+    "date": "stck_bsop_date",
+    "open": "stck_oprc",
+    "high": "stck_hgpr",
+    "low": "stck_lwpr",
+    "close": "stck_clpr",
+    "volume": "acml_vol",
+    "value": "acml_tr_pbmn",
+}
+
+
+def bars_from_domestic_daily(rows: Iterable[dict[str, Any]]) -> dict[str, list]:
+    """국내주식 일봉 응답을 `backtest.build_panel()`이 받는 형태로 변환한다.
+
+    해외주식용 `bars_from_dailyprice()`의 국내판이다. 하는 일은 세 가지뿐이고,
+    셋 다 빠뜨리면 조용히 틀린 값을 만든다:
+
+    1. **날짜 오름차순으로 재정렬한다.** 응답은 최신 날짜부터 내려온다. 안 뒤집으면 모든
+       지표가 시간을 거꾸로 읽어 완전히 반대 신호를 낸다.
+    2. **여러 번 호출한 결과를 합치고 겹치는 날짜를 제거한다.** 한 번에 100봉까지만
+       주므로 3년치는 여러 번 나눠 받아야 하고, 구간 경계에서 같은 날이 중복된다.
+    3. **거래대금(`value`)까지 넘긴다.** 유동성 조건에 쓰려면 거래량이 아니라 거래대금이
+       필요하다 — 주가가 싼 종목은 거래량만 크고 실제로는 사고팔기 어렵다.
+
+    받은 rows에 알아볼 수 있는 필드가 하나도 없으면 빈 결과를 돌려주지 않고
+    `ValueError`를 낸다. 빈 결과를 돌려주면 "조건에 맞는 종목이 없다"와 구분되지 않는다.
+    """
+    parsed: dict[str, tuple] = {}
+    seen_keys: set[str] = set()
+
+    for row in rows:
+        seen_keys.update(row.keys())
+        date = str(row.get(_DOMESTIC_FIELDS["date"], "")).strip()
+        o = _to_float(row.get(_DOMESTIC_FIELDS["open"]))
+        h = _to_float(row.get(_DOMESTIC_FIELDS["high"]))
+        l = _to_float(row.get(_DOMESTIC_FIELDS["low"]))
+        c = _to_float(row.get(_DOMESTIC_FIELDS["close"]))
+        if not date or None in (o, h, l, c) or c <= 0:
+            continue  # 휴장일 등 빈 행
+        # 같은 날짜가 여러 페이지에 걸쳐 오면 나중 것으로 덮어쓴다(값은 동일하다).
+        parsed[date] = (
+            o, h, l, c,
+            _to_float(row.get(_DOMESTIC_FIELDS["volume"])) or 0.0,
+            _to_float(row.get(_DOMESTIC_FIELDS["value"])) or 0.0,
+        )
+
+    # 필드명 자체가 다를 때만 막는다. 필드는 맞는데 값이 비어 있는 경우(전 구간 휴장,
+    # 조회 구간에 상장 전)는 정상적인 빈 결과이므로 오류가 아니다.
+    if seen_keys and not seen_keys & set(_DOMESTIC_FIELDS.values()):
+        raise ValueError(
+            "국내주식 일봉으로 해석할 수 있는 필드가 없습니다. "
+            f"기대한 필드: {sorted(_DOMESTIC_FIELDS.values())} / "
+            f"받은 필드: {sorted(seen_keys)}"
+        )
+
+    dates = sorted(parsed)
+    return {
+        "date": dates,
+        "open": [parsed[d][0] for d in dates],
+        "high": [parsed[d][1] for d in dates],
+        "low": [parsed[d][2] for d in dates],
+        "close": [parsed[d][3] for d in dates],
+        "volume": [parsed[d][4] for d in dates],
+        "value": [parsed[d][5] for d in dates],
+    }
+
+
+def check_domestic_bars(bars: dict[str, list], min_bars: int = 250) -> list[str]:
+    """국내주식 일봉이 검증에 쓸 만한 상태인지 확인한다.
+
+    `check_option_scaling()`과 같은 역할의 안전망이다. 여기서 걸리는 문제들은 그대로 두면
+    계산이 정상적으로 진행되고 숫자도 그럴듯하게 나오는데 결론만 틀린다.
+
+    빈 리스트가 나와야 정상이다.
+    """
+    out: list[str] = []
+    closes = bars.get("close") or []
+    dates = bars.get("date") or []
+    highs, lows, opens = bars.get("high") or [], bars.get("low") or [], bars.get("open") or []
+    volumes = bars.get("volume") or []
+    n = len(closes)
+
+    if n == 0:
+        return ["일봉이 0건이다. 응답이 비었거나 필드명이 다르다."]
+    if n < min_bars:
+        out.append(
+            f"일봉이 {n}건으로 {min_bars}건 미만이다. 200일 평균 계산에 앞부분이 다 쓰여서 "
+            "신호가 나올 구간이 거의 남지 않는다. 날짜 구간을 나눠 더 받을 것."
+        )
+
+    if len(set(dates)) != len(dates):
+        out.append("같은 날짜가 두 번 이상 들어 있다. 페이지를 합칠 때 중복 제거가 안 됐다.")
+    if dates != sorted(dates):
+        out.append("날짜가 오름차순이 아니다. 이대로 계산하면 모든 지표가 시간을 거꾸로 읽는다.")
+
+    # 가격제한폭을 넘는 일간 변동 = 수정주가 미적용(액면분할·병합) 신호.
+    limit = DOMESTIC_PRICE_LIMIT_PCT / 100
+    jumps = [
+        dates[i]
+        for i in range(1, n)
+        if closes[i - 1] > 0 and abs(closes[i] / closes[i - 1] - 1) > limit * 1.05
+    ]
+    if jumps:
+        out.append(
+            f"하루 가격제한폭({DOMESTIC_PRICE_LIMIT_PCT:.0f}%)을 넘는 변동이 "
+            f"{len(jumps)}일 있다 (예: {', '.join(jumps[:3])}). "
+            "요청할 때 FID_ORG_ADJ_PRC를 '0'(수정주가)으로 줬는지 확인할 것 — "
+            "'1'(원주가)이면 액면분할일이 가짜 급락으로 잡혀 그 자리에서 손절된 것처럼 계산된다. "
+            "신규상장 첫날이나 정리매매 종목이면 정상일 수도 있다."
+        )
+
+    broken = [
+        dates[i]
+        for i in range(n)
+        if highs[i] < lows[i]
+        or not (lows[i] <= closes[i] <= highs[i])
+        or not (lows[i] <= opens[i] <= highs[i])
+    ]
+    if broken:
+        out.append(
+            f"고가·저가 범위가 맞지 않는 날이 {len(broken)}일 있다 "
+            f"(예: {', '.join(broken[:3])}). 필드가 서로 뒤바뀌었을 수 있다."
+        )
+
+    halted = [dates[i] for i in range(n) if volumes[i] <= 0]
+    if halted:
+        out.append(
+            f"거래량이 0인 날이 {len(halted)}일 있다 (예: {', '.join(halted[:3])}). "
+            "거래정지 구간이면 그 기간에는 실제로 사고팔 수 없었다."
+        )
+
+    return out

@@ -92,6 +92,9 @@ def build_panel(
         "low": list(l),
         "close": list(c),
         "volume": list(bars.get("volume") or [0.0] * len(c)),
+        # 거래대금. 유동성 조건에는 거래량이 아니라 이걸 써야 한다 — 주가가 싼 종목은
+        # 거래량만 크고 실제로는 원하는 금액을 사고팔기 어렵다. 없으면 0으로 채운다.
+        "value": list(bars.get("value") or [0.0] * len(c)),
         "ema_fast": ema(c, fast),
         "ema_mid": ema(c, mid),
         "ema_slow": ema(c, slow),

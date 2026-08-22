@@ -15,9 +15,11 @@
 from trading.backtest import (
     BacktestConfig, build_panel, format_report, random_baseline, run, trend_pullback,
 )
-from trading.kis import bars_from_dailyprice
+from trading.kis import bars_from_domestic_daily, check_domestic_bars
 
-bars = bars_from_dailyprice(kis_response)      # 일봉 250봉 이상 (2~3년치)
+bars = bars_from_domestic_daily(kis_rows)      # 국내주식. 해외는 bars_from_dailyprice()
+for w in check_domestic_bars(bars):            # 숫자를 보기 전에 이걸 먼저 확인한다
+    print("경고:", w)
 panel = build_panel(bars)                       # 지표를 한 번만 계산해 붙인다
 
 cfg = BacktestConfig(
@@ -93,6 +95,29 @@ def my_setup(panel, i):
   같은 청산 규칙으로 돌린 분포다. 백분위가 50 근처면 **그 진입 조건은 아무 일도 하지 않는
   것이고**, 성적은 손절·익절 규칙이나 구간 상승 덕이다. 좋은 청산 규칙이 만든 성적을 진입
   실력으로 착각하는 것이 이 영역에서 가장 흔한 자기기만이다.
+
+## 국내주식을 쓸 때 (`bars_from_domestic_daily`)
+
+시세 조회는 `inquire-daily-itemchartprice`(기간별시세) 또는 `inquire-daily-price`(일자별)를
+쓴다. 두 응답의 필드명은 같다. 넘기기 전에 세 가지를 지켜야 한다.
+
+1. **요청의 `FID_ORG_ADJ_PRC`를 `"0"`(수정주가)으로 준다.** `"1"`(원주가)로 받으면 액면분할일이
+   하루 −80% 같은 가짜 급락으로 잡히고, 검증기는 그 자리에서 손절이 체결된 것으로 계산한다.
+   `check_domestic_bars()`가 하루 가격제한폭(30%)을 넘는 변동을 찾아 이걸 경고한다.
+2. **한 번에 100봉까지만 온다.** 3년치(약 750봉)는 날짜 구간을 바꿔가며 여러 번 호출하고,
+   받은 행을 **전부 한 번에** `bars_from_domestic_daily()`에 넘긴다. 구간 경계에서 겹치는
+   날짜는 함수가 알아서 하나로 합친다.
+3. **응답은 최신 날짜부터 온다.** 함수가 오름차순으로 재정렬한다. 직접 파싱해서 넘길 때
+   이걸 빠뜨리면 모든 지표가 시간을 거꾸로 읽어 완전히 반대 신호를 낸다.
+
+유동성 조건에는 거래량이 아니라 **거래대금**(`panel["value"]`)을 쓴다. 주가가 싼 종목은
+거래량만 크고 실제로는 원하는 금액을 사고팔기 어렵다.
+
+국내 시장 특유의 한계 두 가지는 검증 결과에 반영되지 않는다:
+
+- **하루 하락 한도까지 밀리면 팔 사람이 없어 손절이 체결되지 않는다.** 검증기는 손절가에
+  체결된 것으로 계산하므로, 실제 손실은 이보다 클 수 있다.
+- **매도 시 세금**은 `BacktestConfig`의 비용 항목에 직접 넣어야 한다. 기본값에는 없다.
 
 ## 이 도구가 보장하지 않는 것
 
