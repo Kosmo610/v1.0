@@ -35,3 +35,6 @@ UMAT/Abaqus 및 논문 작성 참고 GitHub 저장소 목록, 시작 체크리�
 - 주 데이터 소스는 **한국투자증권 MCP**다. 셋업은 [`docs/trading/kis-setup.md`](docs/trading/kis-setup.md),
   어댑터는 `trading/kis.py`. 대안인 Alpha Vantage는 [`docs/trading/setup.md`](docs/trading/setup.md) 참고.
 - 한투 경로는 **로컬 PC의 Claude Code CLI에서만 동작**한다. 원격 컨테이너는 증권사 API 호스트가 차단돼 있다.
+- 매매 규칙의 과거 성적을 말하려면 반드시 `trading/backtest.py`를 실제로 돌린 결과여야 한다.
+  사용법과 해석 순서는 [`docs/trading/backtest.md`](docs/trading/backtest.md) 참고.
+  파라미터를 바꿔가며 최고 성적을 고르는 탐색은 하지 않는다(과최적화).
