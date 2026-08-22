@@ -54,6 +54,11 @@ EXIT_REASONS = {
 # 승률·기대값 모두 우연의 산물일 가능성이 크다.
 MIN_MEANINGFUL_TRADES = 30
 
+# 국내주식 매도 시 세금(2026년 1월 양도분부터). 코스피는 증권거래세 0.05% + 농어촌특별세
+# 0.15%, 코스닥은 증권거래세 0.20%(농특세 면제)로 **양쪽 다 합계 0.20%**다.
+# 요율은 해마다 바뀌어왔으므로 쓰기 전에 현재 값을 확인할 것.
+KOREA_SELL_TAX_PCT = 0.0020
+
 
 def build_panel(
     bars: dict[str, Sequence[float]],
@@ -153,8 +158,9 @@ class BacktestConfig:
     """진입 이후의 규칙. 진입 조건과 달리 이쪽은 모든 셋업이 공유한다.
 
     손절폭을 ATR 배수로 잡고 포지션 크기를 거기서 역산하기 때문에, 변동성이 큰 구간에서는
-    자동으로 주식 수가 줄어든다. 한 트레이드의 손실이 계좌의 `risk_pct`를 넘지 않게 하는
-    것이 이 구조의 목적이다.
+    자동으로 주식 수가 줄어든다. 한 트레이드의 손실을 계좌의 `risk_pct` 근처로 묶는 것이
+    이 구조의 목적이다. 주식 수는 가격만으로 역산하므로 **실제 손실은 비용(수수료·세금·
+    슬리피지)만큼 `risk_pct`를 조금 넘는다.** 갭 손절이면 더 넘는다.
     """
 
     risk_pct: float = 0.01           # 트레이드당 감수할 계좌 비율 (1% = 0.01)
@@ -164,7 +170,9 @@ class BacktestConfig:
     max_hold_bars: Optional[int] = 20        # 보유기간 상한. None이면 무제한
     initial_equity: float = 10_000.0
     slippage_pct: float = 0.0005     # 진입·청산 각각에 적용 (편도 0.05%)
-    commission_per_share: float = 0.0
+    commission_per_share: float = 0.0   # 주당 정액 수수료 (미국식)
+    commission_pct: float = 0.0         # 체결금액 비율 수수료. 매수·매도 양쪽에 적용
+    sell_tax_pct: float = 0.0           # 매도 금액에만 붙는 세금 (국내 증권거래세 등)
 
     def __post_init__(self) -> None:
         if not 0 < self.risk_pct < 1:
@@ -173,6 +181,14 @@ class BacktestConfig:
             raise ValueError("stop_atr_mult는 0보다 커야 합니다")
         if self.max_hold_bars is not None and self.max_hold_bars < 1:
             raise ValueError("max_hold_bars는 1 이상이어야 합니다")
+        for name in ("slippage_pct", "commission_per_share", "commission_pct", "sell_tax_pct"):
+            if getattr(self, name) < 0:
+                raise ValueError(f"{name}는 0 이상이어야 합니다")
+
+    @property
+    def round_trip_cost_pct(self) -> float:
+        """한 번 사고파는 데 드는 총비용(체결금액 대비 %). 기대값과 비교할 기준선이다."""
+        return (2 * self.slippage_pct + 2 * self.commission_pct + self.sell_tax_pct) * 100
 
 
 @dataclass(frozen=True)
@@ -493,8 +509,14 @@ def _simulate(
             if a is not None:
                 stop = max(stop, closes[j] - cfg.trail_atr_mult * a)
 
+    # 매도 시 세금은 손익이 아니라 **매도 금액 전체**에 붙는다. 손실 난 거래에서도 나간다.
     net_exit = exit_price * (1 - cfg.slippage_pct)
-    pnl = shares * (net_exit - entry_price) - 2 * shares * cfg.commission_per_share
+    pnl = (
+        shares * (net_exit - entry_price)
+        - 2 * shares * cfg.commission_per_share
+        - shares * (entry_price + net_exit) * cfg.commission_pct
+        - shares * net_exit * cfg.sell_tax_pct
+    )
     return Trade(
         entry_index=entry_index,
         entry_date=str(panel["date"][entry_index]),
@@ -586,8 +608,12 @@ def format_report(
         f"익절 {f'{cfg.target_atr_mult}xATR' if cfg.target_atr_mult else '없음'} / "
         f"추적손절 {f'{cfg.trail_atr_mult}xATR' if cfg.trail_atr_mult else '없음'} / "
         f"보유상한 {f'{cfg.max_hold_bars}봉' if cfg.max_hold_bars else '무제한'}",
-        f"                  트레이드당 리스크 {cfg.risk_pct:.1%}, "
-        f"슬리피지 편도 {cfg.slippage_pct:.2%}, 수수료 {cfg.commission_per_share}/주",
+        f"                  트레이드당 리스크 {cfg.risk_pct:.1%}",
+        f"비용              슬리피지 편도 {cfg.slippage_pct:.3%} / "
+        f"수수료 {cfg.commission_pct:.3%} / 매도세 {cfg.sell_tax_pct:.3%}"
+        + (f" / 주당 {cfg.commission_per_share}" if cfg.commission_per_share else ""),
+        f"                  왕복 {cfg.round_trip_cost_pct:.3f}% "
+        "— 트레이드당 기대값이 이보다 작으면 비용이 다 먹는다",
         "",
     ]
 

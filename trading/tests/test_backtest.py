@@ -7,6 +7,7 @@
 import unittest
 
 from trading.backtest import (
+    KOREA_SELL_TAX_PCT,
     BacktestConfig,
     MIN_MEANINGFUL_TRADES,
     build_panel,
@@ -505,3 +506,76 @@ class TestReport(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestKoreanCosts(unittest.TestCase):
+    """국내주식 비용 모델 — 비율 수수료와 매도세."""
+
+    def _one_trade(self, **cost):
+        # 진입 100, 익절 103(ATR 1.0, 손절 2배/익절 3배). 주식 수를 1주로 고정한다.
+        rows = [
+            (100.0, 100.0, 100.0, 100.0),
+            (100.0, 100.5, 99.5, 100.0),
+            (100.0, 104.0, 100.0, 103.5),
+        ]
+        panel = flat_panel(rows)
+        cfg = BacktestConfig(
+            stop_atr_mult=2.0, target_atr_mult=3.0, max_hold_bars=None,
+            risk_pct=0.0002, initial_equity=10_000.0,  # 예산 2원 / 주당 리스크 2원 -> 1주
+            slippage_pct=0.0, commission_per_share=0.0, **cost,
+        )
+        result = run(panel, signal_at(0), cfg)
+        self.assertEqual(len(result.trades), 1)
+        self.assertEqual(result.trades[0].shares, 1)
+        return result.trades[0]
+
+    def test_no_cost_baseline(self):
+        t = self._one_trade()
+        self.assertAlmostEqual(t.pnl, 3.0)  # 103 - 100
+
+    def test_sell_tax_applies_to_sale_amount_only(self):
+        # 매도세 0.2%는 손익이 아니라 매도금액 103에 붙는다 -> 0.206원
+        t = self._one_trade(sell_tax_pct=0.002)
+        self.assertAlmostEqual(t.pnl, 3.0 - 103.0 * 0.002)
+
+    def test_percent_commission_applies_to_both_sides(self):
+        # 매수 100 + 매도 103 = 203에 0.1% -> 0.203원
+        t = self._one_trade(commission_pct=0.001)
+        self.assertAlmostEqual(t.pnl, 3.0 - 203.0 * 0.001)
+
+    def test_costs_stack(self):
+        t = self._one_trade(commission_pct=0.001, sell_tax_pct=0.002)
+        self.assertAlmostEqual(t.pnl, 3.0 - 203.0 * 0.001 - 103.0 * 0.002)
+
+    def test_sell_tax_is_paid_on_losing_trades_too(self):
+        # 손절로 끝나도 매도세는 나간다. 세금은 이익이 아니라 매도금액에 붙기 때문이다.
+        rows = [
+            (100.0, 100.0, 100.0, 100.0),
+            (100.0, 100.5, 99.5, 100.0),
+            (100.0, 100.0, 97.5, 98.0),
+        ]
+        panel = flat_panel(rows)
+        cfg = BacktestConfig(
+            stop_atr_mult=2.0, target_atr_mult=None, max_hold_bars=None,
+            risk_pct=0.0002, initial_equity=10_000.0,
+            slippage_pct=0.0, commission_per_share=0.0, sell_tax_pct=0.002,
+        )
+        t = run(panel, signal_at(0), cfg).trades[0]
+        self.assertEqual(t.exit_reason, "stop")
+        self.assertAlmostEqual(t.pnl, -2.0 - 98.0 * 0.002)
+        self.assertLess(t.r_multiple, -1.0)  # 최초 리스크보다 더 잃는다
+
+    def test_round_trip_cost_is_reported(self):
+        cfg = BacktestConfig(slippage_pct=0.0005, commission_pct=0.0, sell_tax_pct=0.002)
+        self.assertAlmostEqual(cfg.round_trip_cost_pct, 0.30)
+
+    def test_negative_cost_rejected(self):
+        with self.assertRaises(ValueError):
+            BacktestConfig(sell_tax_pct=-0.001)
+        with self.assertRaises(ValueError):
+            BacktestConfig(commission_pct=-0.001)
+        with self.assertRaises(ValueError):
+            BacktestConfig(slippage_pct=-0.001)
+
+    def test_korea_preset_constant(self):
+        self.assertAlmostEqual(KOREA_SELL_TAX_PCT, 0.0020)
