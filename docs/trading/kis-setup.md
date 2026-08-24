@@ -8,6 +8,27 @@
 
 ---
 
+## 최소 경로 · 국내주식 검증과 진입 점검표만 쓸 때
+
+미국 옵션 분석 없이 **일봉 기반 검증(`backtest`/`batch`)과 진입 점검표(`checklist`)만**
+쓰려면 아래 4단계와 5단계의 옵션 부분, 그리고 **4단계(종목마스터)를 전부 건너뛰어도 된다.**
+마스터 파일은 옵션의 행사가·콜풋 정보용이라 주식 일봉에는 필요 없다.
+
+필요한 것: 1단계(API 키) → 2단계(리포 클론) → 3단계(MCP 연결) → 끝.
+
+시세 조회용 증권사(한투)와 실제 매매용 증권사는 달라도 된다. 조회는 한투 API로,
+매매는 쓰던 증권사에서 하면 된다.
+
+첫 실행 프롬프트 예시 (v1.0 폴더에서 Claude Code를 열고):
+
+- 국내 검증: "docs/trading/backtest.md의 '후보군 일괄 검증' 절 순서대로 — 거래대금 상위
+  30개, 종목별 3년 일봉 + 코스피 지수, 기본 눌림목과 trend_pullback_rs 두 개를 나란히
+  run_batch로 돌려서 리포트"
+- 진입 점검표: "SOXX 일봉 300개랑 비교용 미국 지수 받아서 entry_checklist 돌려줘.
+  계좌는 ○○원" (미국 종목의 비교 지수는 반드시 미국 지수)
+
+---
+
 ## 0. 준비물
 
 - [ ] 한국투자증권 계좌 (해외주식·해외선물옵션 거래 가능하도록 개설/신청)
@@ -34,9 +55,9 @@
 ## 2단계 · 계산 패키지 준비
 
 ```bash
-git clone <이 리포 주소>
+git clone https://github.com/Kosmo610/v1.0
 cd v1.0
-git checkout claude/stock-trading-info-7yn10v
+git checkout claude/stock-trading-strategy-yven84   # 검증기·일괄검증·점검표가 있는 브랜치
 python3 -m unittest discover -s trading/tests -t .
 ```
 
