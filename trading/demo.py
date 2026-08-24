@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import random
 
-from trading import chains, indicators, options
+from trading import backtest, chains, indicators, options
 
 SEED = 42
 SPOT = 100.0
@@ -21,18 +21,58 @@ RATE = 0.045
 def build_ohlcv(n: int = 300) -> dict[str, list[float]]:
     """완만한 상승 추세 + 노이즈. 후반부에 변동성이 확대되도록 만든다."""
     rng = random.Random(SEED)
-    closes, highs, lows, volumes = [], [], [], []
+    opens, closes, highs, lows, volumes = [], [], [], [], []
     price = 80.0
     for i in range(n):
         drift = 0.0007
         vol = 0.012 if i < n * 0.7 else 0.028  # 후반 변동성 확대
+        prev = price
         price *= math.exp(drift + rng.gauss(0, vol))
         span = price * vol * 1.5
+        opens.append(prev * (1 + rng.gauss(0, vol * 0.3)))  # 갭을 포함한 시가
         closes.append(price)
-        highs.append(price + rng.uniform(0, span))
-        lows.append(price - rng.uniform(0, span))
+        highs.append(max(opens[-1], price) + rng.uniform(0, span))
+        lows.append(min(opens[-1], price) - rng.uniform(0, span))
         volumes.append(rng.uniform(8e5, 2.5e6))
-    return {"close": closes, "high": highs, "low": lows, "volume": volumes}
+    return {
+        "date": [f"D{i:04d}" for i in range(n)],
+        "open": opens,
+        "close": closes,
+        "high": highs,
+        "low": lows,
+        "volume": volumes,
+    }
+
+
+def build_trending_ohlcv(n: int = 700) -> dict[str, list[float]]:
+    """눌림목 셋업이 실제로 발동하도록 상승-되돌림 주기를 넣은 시계열.
+
+    `build_ohlcv()`의 임의보행에서는 추세 눌림목 신호가 거의 나오지 않아 리포트가
+    비어 버린다. 검증 절차를 보여주려는 것이므로 신호가 나오는 데이터를 따로 만든다.
+    **이 데이터가 유리하게 생겼다는 점 자체가 백테스트를 믿으면 안 되는 이유다** —
+    셋업에 맞는 구간을 고르면 어떤 규칙이든 좋아 보인다.
+    """
+    rng = random.Random(SEED + 1)
+    opens, closes, highs, lows, volumes = [], [], [], [], []
+    price = 60.0
+    for i in range(n):
+        prev = price
+        drift = 0.008 if i % 20 < 14 else -0.012  # 14봉 상승 후 6봉 되돌림
+        price *= math.exp(drift + rng.gauss(0, 0.010))
+        opens.append(prev * (1 + rng.gauss(0, 0.004)))
+        closes.append(price)
+        span = price * 0.012
+        highs.append(max(opens[-1], price) + rng.uniform(0, span))
+        lows.append(min(opens[-1], price) - rng.uniform(0, span))
+        volumes.append(rng.uniform(8e5, 2.5e6))
+    return {
+        "date": [f"T{i:04d}" for i in range(n)],
+        "open": opens,
+        "close": closes,
+        "high": highs,
+        "low": lows,
+        "volume": volumes,
+    }
 
 
 def build_chain(spot: float) -> list[chains.Contract]:
@@ -197,12 +237,30 @@ def options_section(spot: float, rv20: float) -> None:
           f"  풋 {[f'{k:.0f}' for k, _ in walls['put']]}")
 
 
+def backtest_section() -> None:
+    """진입 규칙을 과거 전 구간에 기계적으로 적용한 결과.
+
+    합성 데이터라 성적 자체는 의미가 없다. 확인할 것은 절차다 — 경고가 위에 붙고,
+    무작위 진입과 비교되고, 표본이 작으면 그렇다고 말하는지.
+
+    위 차트 분석과 달리 여기서는 봉을 길게(700) 잡는다. EMA200 워밍업에 200봉을 쓰고
+    나면 300봉짜리로는 신호가 나올 구간이 거의 남지 않아 트레이드가 0건이 된다 —
+    규칙 검증에 최소 2~3년치 일봉이 필요한 이유다.
+    """
+    panel = backtest.build_panel(build_trending_ohlcv(700))
+    result = backtest.run(panel, backtest.trend_pullback, backtest.BacktestConfig())
+    baseline = backtest.random_baseline(panel, result, trials=50, seed=SEED)
+    print()
+    print(backtest.format_report(result, baseline, block_size=10))
+
+
 def main() -> None:
     print("\n※ 합성 데이터입니다. 실제 분석에서는 MCP 커넥터 응답이 이 자리에 들어갑니다.\n")
     bars = build_ohlcv()
     spot = chart_section(bars)
     rv20 = indicators.realized_volatility(bars["close"], 20)[-1]
     options_section(spot, rv20)
+    backtest_section()
     print("\n" + "=" * 62)
     print("데이터 기준시각: 합성 데이터 (실제 분석 시 여기에 벤더 기준시각을 명시할 것)")
     print("=" * 62 + "\n")

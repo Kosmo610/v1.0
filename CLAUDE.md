@@ -16,6 +16,12 @@ Abaqus UMAT 서브루틴 개발, 파라미터 피팅을 통한 논문 재현 검
 - **파라미터 탐색 범위는 처음부터 물리적으로 타당한 구간으로 제한**하고, Abaqus 실행 비용(시간·라이선스)을
   고려해 무인 반복 횟수에 제한을 둔다.
 
+# 답변 방식
+
+- **쉬운 단어로 바로 이해되게 쓴다.** 영어 약어(OHLCV, ADX, ATR, IV 등)를 그대로 쓰지 않고
+  뜻을 풀어서 쓴다. 코드나 파일 안의 이름은 그대로 두되, 사용자에게 설명할 때는 풀어 쓴다.
+- **설명은 번호로 나눈다.** "1. ~~ 2. ~~" 형태로 챕터를 나눠서 순서대로 읽히게 한다.
+
 # 참고 문서
 
 Claude Code 기능 구분(CLAUDE.md/스킬/서브에이전트/MCP/훅/플러그인), Superpowers 플러그인 활용법,
@@ -35,3 +41,6 @@ UMAT/Abaqus 및 논문 작성 참고 GitHub 저장소 목록, 시작 체크리�
 - 주 데이터 소스는 **한국투자증권 MCP**다. 셋업은 [`docs/trading/kis-setup.md`](docs/trading/kis-setup.md),
   어댑터는 `trading/kis.py`. 대안인 Alpha Vantage는 [`docs/trading/setup.md`](docs/trading/setup.md) 참고.
 - 한투 경로는 **로컬 PC의 Claude Code CLI에서만 동작**한다. 원격 컨테이너는 증권사 API 호스트가 차단돼 있다.
+- 매매 규칙의 과거 성적을 말하려면 반드시 `trading/backtest.py`를 실제로 돌린 결과여야 한다.
+  사용법과 해석 순서는 [`docs/trading/backtest.md`](docs/trading/backtest.md) 참고.
+  파라미터를 바꿔가며 최고 성적을 고르는 탐색은 하지 않는다(과최적화).
