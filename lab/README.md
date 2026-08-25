@@ -65,23 +65,46 @@ CMSL - [분류] - [일련번호 2자리]      예) CMSL-PC-01, CMSL-MN-01
 - 개인 PC 관리대장의 사용자 셀은 같은 사람의 본체·모니터 행을 세로로 병합했다.
 - 모든 셀은 가운데 정렬이다.
 
-## 자산 라벨 PDF
+## 자산 라벨 (PDF · Word)
 
-`CMSL_자산라벨_5x5cm.pdf` — 관리번호가 부여된 전 자산 94건의 부착용 라벨.
+관리번호가 부여된 전 자산 **96건**의 부착용 라벨.
+
+| 파일 | 용도 |
+|---|---|
+| `CMSL_자산라벨_5x5cm.pdf` | 바로 인쇄 |
+| `CMSL_자산라벨_5x5cm.docx` | 내용 수정 후 인쇄 |
 
 - 라벨 1장 = 50 mm × 50 mm 정사각 박스, A4 한 장에 4 × 5 = 20장, 총 5쪽.
 - 박스 안에 `내부 관리번호` / `시리얼 넘버` / `자산등록여부` 3줄.
-- 시리얼 넘버가 길면 글자 크기를 줄이고, 그래도 넘치면 다음 줄로 내린다.
-- 값이 비어 있는 항목(재조사분 `PC-20`~`22`, `MN-43`~`48`)은 빈칸으로 두어 손으로 적을 수 있게 했다.
-- 분류별 장수: `PC` 22 · `MN` 48 · `NB` 5 · `WS` 10 · `PR` 1 · `SP` 8
+- 대장에서 값이 비었거나 `확인필요`인 항목은 라벨에도 비워 두고 밑줄만 넣어
+  손으로 적을 수 있게 했다.
+- 시리얼 넘버가 길면 글자 크기를 줄이고, 그래도 넘치면 다음 줄로 내린다 (PDF).
+- 분류별 장수: `PC` 21 · `MN` 51 · `NB` 5 · `WS` 10 · `PR` 1 · `SP` 8
 
 ### 재생성
 
 ```bash
-pip install openpyxl reportlab
-sudo apt-get install -y fonts-nanum      # 나눔고딕 임베딩용
-python scripts/make_labels.py "CMSL_자산관리대장_v2.0.xlsx" "CMSL_자산라벨_5x5cm.pdf"
+pip install openpyxl reportlab python-docx
+sudo apt-get install -y fonts-nanum          # PDF 한글 임베딩용
+
+python scripts/extract_labels.py "CMSL_자산관리대장_v2.0.xlsx"   # → labels.json
+python scripts/make_labels_pdf.py  labels.json "CMSL_자산라벨_5x5cm.pdf"
+python scripts/make_labels_docx.py labels.json "CMSL_자산라벨_5x5cm.docx"
 ```
+
+`extract_labels.py`가 `확인필요`를 빈 값으로 바꾸고, 관리번호를 분류·번호순으로
+정렬하며 중복이 없는지 확인한다.
 
 인쇄할 때는 프린터 설정에서 **배율 100%(실제 크기 / 페이지 맞춤 해제)**로 두어야
 박스가 정확히 50 mm로 나온다.
+
+### Word 파일 주의
+
+- `tblPr`의 자식 요소는 스키마가 순서를 강제한다
+  (`tblBorders` → `tblLayout` → `tblCellMar` → `tblLook`).
+  순서가 어긋나거나 `tblLayout`이 중복되면(= `table.autofit = False`가 이미 하나 넣는다)
+  Word가 파일을 아예 열지 못한다. 표 속성을 손보면 반드시 검증할 것.
+- 빈칸 표시는 밑줄 서식이 아니라 `_` 문자로 넣었다.
+  공백 문자에 밑줄 서식만 준 런은 LibreOffice에서 렌더링되지 않는다.
+- 글자 크기는 8 / 8.5 pt다. 더 키우면 `내부 관리번호: CMSL-MN-00`이
+  5 cm 칸 안에서 두 줄로 접힌다.
