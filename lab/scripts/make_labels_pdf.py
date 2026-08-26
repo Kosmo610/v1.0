@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""CMSL 자산 라벨 PDF - 5cm x 5cm 정사각 박스, A4에 4x5 배치"""
+"""CMSL 자산 라벨 PDF - 5cm x 5cm 정사각 박스, A4에 4x5 배치
+
+자산등록여부는 글자로 넣지 않고 관리번호 글꼴로 표현한다.
+  O -> 볼드 / X -> 일반 / 모름 -> 일반 + 밑줄
+"""
 import json, sys
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
@@ -22,21 +26,18 @@ MY = (PH - BOX * ROWS) / 2
 PAD = 4.5 * mm
 CW = BOX - PAD * 2
 
-LINES = ["내부 관리번호", "시리얼 넘버", "자산등록여부"]
-BASE, MINS = 10.0, 7.0
+BASE, MINS = 10.5, 7.0
 STEPS = lambda hi, lo: [hi - i * 0.25 for i in range(int((hi - lo) / 0.25) + 1)]
 
-def fit(label, value):
-    """한 줄에 맞는 글자 크기를 찾고, 안 되면 값을 다음 줄로 내린다."""
+def fit(label, value, vfont):
     head = label + ": "
     for s in STEPS(BASE, MINS):
-        w = pdfmetrics.stringWidth(head, "Nanum", s) + \
-            pdfmetrics.stringWidth(value, "NanumB", s)
-        if w <= CW:
+        if pdfmetrics.stringWidth(head, "Nanum", s) + \
+           pdfmetrics.stringWidth(value, vfont, s) <= CW:
             return s, [(head, value)]
     s = MINS
     for t in STEPS(BASE, 5.0):
-        if pdfmetrics.stringWidth(value, "NanumB", t) <= CW:
+        if pdfmetrics.stringWidth(value, vfont, t) <= CW:
             s = t; break
     return s, [(label + ":", ""), ("", value)]
 
@@ -44,23 +45,28 @@ def draw(c, x, y, it):
     c.setLineWidth(0.7); c.setStrokeColorRGB(0, 0, 0)
     c.rect(x, y, BOX, BOX)
 
+    style   = it["style"]                       # bold / plain / unknown
+    nofont  = "NanumB" if style == "bold" else "Nanum"
+    noline  = style == "unknown"                # 등록 여부 모름 -> 밑줄
+
     rows = []
-    for lab, val in zip(LINES, (it["no"], it["ser"], it["reg"])):
-        size, parts = fit(lab, val)
+    for lab, val, vf in (("내부 관리번호", it["no"], nofont),
+                         ("시리얼 넘버",   it["ser"], "NanumB")):
+        size, parts = fit(lab, val, vf)
         for head, v in parts:
-            rows.append((size, head, v))
+            rows.append((size, head, v, vf, noline and lab == "내부 관리번호"))
         rows.append(None)
     rows.pop()
 
     LH = lambda s: s * 1.55
-    GAP = 3.2 * mm
+    GAP = 4.0 * mm
     total = sum(GAP if r is None else LH(r[0]) for r in rows)
     ty = y + BOX / 2 + total / 2
     tx = x + PAD
     for r in rows:
         if r is None:
             ty -= GAP; continue
-        size, head, val = r
+        size, head, val, vfont, ul = r
         ty -= LH(size)
         bx = tx
         if head:
@@ -68,9 +74,14 @@ def draw(c, x, y, it):
             c.drawString(bx, ty, head)
             bx += pdfmetrics.stringWidth(head, "Nanum", size)
         if val:
-            c.setFont("NanumB", size); c.setFillColorRGB(0, 0, 0)
+            c.setFont(vfont, size); c.setFillColorRGB(0, 0, 0)
             c.drawString(bx, ty, val)
-        elif head.endswith(": "):        # 값이 비었으면 손으로 적을 밑줄
+            if ul:                                       # 관리번호 밑줄
+                w = pdfmetrics.stringWidth(val, vfont, size)
+                c.setLineWidth(0.6)
+                c.line(bx, ty - size * 0.22, bx + w, ty - size * 0.22)
+                c.setLineWidth(0.7)
+        elif head.endswith(": "):                        # 시리얼 손으로 적는 칸
             c.setStrokeColorRGB(0.72, 0.72, 0.72); c.setLineWidth(0.4)
             c.line(bx + 1, ty - 1.6, x + BOX - PAD, ty - 1.6)
             c.setStrokeColorRGB(0, 0, 0); c.setLineWidth(0.7)

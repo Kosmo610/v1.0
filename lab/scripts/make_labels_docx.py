@@ -16,7 +16,7 @@ OUT = sys.argv[2]
 FONT   = "맑은 고딕"
 COLS   = 4
 BOX    = Cm(5)
-LINES  = ["내부 관리번호", "시리얼 넘버", "자산등록여부"]
+LINES  = ["내부 관리번호", "시리얼 넘버"]
 
 doc = Document()
 
@@ -84,19 +84,26 @@ def run(p, text, size, bold=False, gray=False, underline=False):
     return r
 
 def fill(cell, it):
+    """자산등록여부는 글자로 넣지 않고 관리번호 글꼴로 표현한다.
+       O -> 볼드 / X -> 일반 / 모름 -> 일반 + 밑줄"""
     cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
     cell.text = ""
+    style = it["style"]
     first = True
-    for lab, val in zip(LINES, (it["no"], it["ser"], it["reg"])):
+    for lab, val in zip(LINES, (it["no"], it["ser"])):
         p = cell.paragraphs[0] if first else cell.add_paragraph()
         first = False
         p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        p.paragraph_format.space_after = Pt(6)
+        p.paragraph_format.space_after = Pt(9)
         run(p, lab + ": ", 8, gray=True)
-        if val:
+        if not val:
+            # 손으로 적는 칸. 밑줄 서식만 준 공백은 뷰어에 따라 사라져 문자로 넣는다
+            run(p, "_" * 13, 8.5, gray=True)
+        elif lab == "내부 관리번호":
+            run(p, val, 8.5, bold=(style == "bold"), underline=(style == "unknown"))
+        else:
             run(p, val, 8.5, bold=True)
-        else:                                          # 손으로 적는 칸
-            run(p, "_" * 13, 8.5, gray=True)   # 손으로 적는 칸 (밑줄 서식은 뷰어마다 달라 문자로 넣는다)
+
 
 rows = (len(items) + COLS - 1) // COLS
 table = doc.add_table(rows=rows, cols=COLS)
