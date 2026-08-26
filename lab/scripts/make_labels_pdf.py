@@ -3,6 +3,7 @@
 
 자산등록여부는 글자로 넣지 않고 관리번호 글꼴로 표현한다.
   O -> 볼드 / X -> 일반 / 모름 -> 일반 + 밑줄
+볼드는 관리번호에만 적용하고 시리얼 넘버는 항상 일반체다.
 """
 import json, sys
 from reportlab.pdfgen import canvas
@@ -51,7 +52,7 @@ def draw(c, x, y, it):
 
     rows = []
     for lab, val, vf in (("내부 관리번호", it["no"], nofont),
-                         ("시리얼 넘버",   it["ser"], "NanumB")):
+                         ("시리얼 넘버",   it["ser"], "Nanum")):   # 시리얼은 항상 일반체
         size, parts = fit(lab, val, vf)
         for head, v in parts:
             rows.append((size, head, v, vf, noline and lab == "내부 관리번호"))

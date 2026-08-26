@@ -102,7 +102,7 @@ def fill(cell, it):
         elif lab == "내부 관리번호":
             run(p, val, 8.5, bold=(style == "bold"), underline=(style == "unknown"))
         else:
-            run(p, val, 8.5, bold=True)
+            run(p, val, 8.5)                   # 시리얼 넘버는 항상 일반체
 
 
 rows = (len(items) + COLS - 1) // COLS
