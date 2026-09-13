@@ -162,6 +162,40 @@ from trading.backtest import BacktestConfig, build_panel, format_report, random_
    요청받으면 왜 안 되는지 설명하고, 파라미터는 근거로 먼저 정한 하나로 검증한다.
 5. 승률이 아니라 **트레이드당 기대값(R)**을 중심 지표로 보고한다.
 
+## 6.5 배수·숏이 걸린 매매 (레버리지 상품, 롱/숏 추세매매)
+
+"5배로 들어간다", "숏 잡는다", "개별주 선물"처럼 **증거금 상품**이 나오면 `backtest.py`가
+아니라 `trading/leveraged.py`를 쓴다. `backtest.py`는 현물·롱 전용이라 배수와 숏을
+계산하지 않는다. 사용법은 [`docs/trading/backtest.md`](../../../docs/trading/backtest.md)의
+"배수·양방향 검증" 절, 규칙 기록은
+[`us-futures-strategy.md`](../../../docs/trading/us-futures-strategy.md)에 있다.
+
+```python
+from trading.leveraged import (
+    LeverageConfig, format_leveraged_report, format_risk_profile, risk_profile,
+    run_leveraged, spike_exit, trend_bounce_short, trend_pullback_long,
+)
+```
+
+지켜야 할 것:
+
+1. **성적보다 위험을 먼저 낸다.** `risk_profile()`을 돌려 "이 배수에서 손절 한 번이 계좌의
+   몇 %인가", "역방향 몇 %면 증거금이 사라지는가", "과거에 그런 갭이 며칠 있었나"를 먼저
+   보고한다. 계좌 손실 = 배수 x 주가 변동폭이다.
+2. **모르는 값을 채우지 않는다.** 유지증거금 비율·보유이자·대차수수료는 상품과 증권사마다
+   다르다. 추정치를 넣지 말고 비워 둔 채로 돌리고, 리포트가 띄우는 "낙관적 가정" 경고를
+   그대로 전달한다.
+3. **레버리지 ETF에 배수를 더 쓰는 경우를 짚는다.** 3배 ETF(SOXL·KORU 등)에 5배면
+   기초지수 대비 15배다. 기초지수가 하루 6.7% 빠지면 증거금이 전액 사라진다.
+4. **레버리지 ETF의 상대강도는 종목 선택 근거가 아니다.** 3배 ETF가 지수보다 강한 것은
+   실력이 아니라 배수다. 상대강도(`attach_index`) 판정은 개별 종목에만 쓴다.
+5. **여러 종목을 동시에 들고 있으면 `format_correlation_matrix()`로 확인한다.** 같이 움직이는
+   종목을 각각 배수로 들고 있는 것은 분산이 아니라 같은 베팅을 여러 번 하는 것이다.
+6. **기대값이 양수인데 누적수익률이 음수면 그것부터 말한다.** 진입 조건 문제가 아니라
+   한 번에 거는 크기 문제이고, 배수·증거금 비율을 줄이는 것 말고는 해결책이 없다.
+7. 미국 일봉은 `kis.check_us_bars()`로 분할·이상치를 먼저 확인한다. 미국에는 가격제한폭이
+   없으므로 국내용 30% 검사를 쓰면 안 된다.
+
 ## 7. 검증
 
 계산 로직을 수정했다면 반드시 돌린다:

@@ -235,6 +235,66 @@ print(format_batch_report(results, baseline, cfg))
   트레이드가 몇 건 안 되는 종목의 개별 백분위는 소음이기 때문이다. 무작위 쪽에도
   유동성 조건을 똑같이 건다.
 
+## 배수·양방향 검증 (`trading/leveraged.py`)
+
+**현물이 아니라 증거금 상품으로, 롱과 숏을 같이 하는 매매**는 이 검증기가 아니라
+`leveraged.py`로 돌린다. `backtest.py`는 첫 줄에 적힌 대로 현물 롱 전용이라 배수와 숏을
+계산하지 않는다. 왜 따로 있는지와 실제 규칙 기록은
+[`us-futures-strategy.md`](us-futures-strategy.md)에 있다.
+
+```python
+from trading.backtest import build_panel
+from trading.leveraged import (
+    LeverageConfig, format_leveraged_report, format_risk_profile,
+    risk_profile, run_leveraged, spike_exit,
+    trend_bounce_short, trend_pullback_long,
+)
+
+panel = build_panel(bars)          # 패널 만드는 법은 위와 같다
+
+# 1) 규칙을 돌리기 전에 위험부터 본다
+cfg = LeverageConfig(
+    leverage=5.0,
+    capital_fraction=1.0,          # 한 번에 증거금으로 넣는 계좌 비율
+    stop_atr_mult=2.0, target_atr_mult=3.0, max_hold_bars=20,
+    maintenance_margin_ratio=0.5,  # 증권사 약관 값. 안 넣으면 낙관적으로 계산된다
+    financing_apr=0.0,             # 보유 이자. 0이면 "비용 없음" 가정이다
+)
+print(format_risk_profile(risk_profile(panel, cfg)))
+
+# 2) 롱과 숏을 같이 돌린다
+result = run_leveraged(
+    panel,
+    entry_long=trend_pullback_long,     # 상승 추세의 눌림목
+    entry_short=trend_bounce_short,     # 하락 추세의 반등 (눌림목의 거울상)
+    config=cfg,
+    exit_signal=spike_exit(1.5),        # "슈팅 나오면 판다"의 기계 판정판
+)
+print(format_leveraged_report(result))
+```
+
+읽는 순서는 현물과 같되, **배수 매매에서만 생기는 네 가지를 먼저 본다.**
+
+1. **손절 한 번이 계좌에서 차지한 비율.** 배수를 고정하면 수량이 먼저 정해지므로 한 번에
+   잃는 크기는 손절폭이 정한다. 계좌 손실 = 배수 x 주가 변동폭이다.
+2. **강제청산 건수.** 손절선보다 청산선이 가까우면 손절은 한 번도 쓰이지 않는다.
+   `risk_profile()`이 그 상태를 따로 경고한다.
+3. **기대값이 양수인데 누적수익률이 음수인가.** 한 번에 거는 크기가 크면 복리가 거꾸로
+   작동해서 평균이 이겨도 계좌가 줄어든다. 진입 조건으로 고칠 수 없는 문제다.
+4. **방향별 성적.** 롱과 숏 중 한쪽이 다른 쪽 손실을 덮고 있으면, 그 성적은 규칙이 아니라
+   그 구간의 시장 방향일 수 있다.
+
+배수를 유지하면서 위험을 줄이는 방법은 하나뿐이다 — 증거금으로 넣는 비율을 줄이는 것.
+`capital_fraction_for_risk(목표 계좌 리스크%, 손절폭%, 배수)`가 그 비율을 돌려준다.
+
+여러 종목을 동시에 들고 있을 때 그게 분산인지 같은 베팅인지는
+`format_correlation_matrix({"MU": panel_mu, "AMD": panel_amd, ...})`로 확인한다.
+일간 등락률 상관계수를 날짜로 맞춰 계산한다.
+
+미국 일봉의 무결성은 `kis.check_us_bars()`로 본다. 국내판과 달리 가격제한폭 검사를 하지
+않고(미국에는 제한폭이 없다) 분할·역분할을 표시한다 — 다만 종가만으로는 분할과 실제
+급락을 구분할 수 없으므로 표시된 날은 공시로 확인해야 한다.
+
 ## 이 도구가 보장하지 않는 것
 
 - 종목 하나의 과거 한 구간 기록일 뿐이고 미래 수익과는 무관하다.

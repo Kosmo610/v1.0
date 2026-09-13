@@ -4,4 +4,4 @@ MCP 커넥터가 가져온 시세/옵션체인 데이터를 로컬에서 계산�
 네트워크 호출은 이 패키지에 없다 — 데이터 조회는 MCP, 계산은 여기서 담당한다.
 """
 
-__all__ = ["indicators", "options", "chains", "backtest", "batch", "checklist"]
+__all__ = ["indicators", "options", "chains", "backtest", "batch", "checklist", "leveraged"]
