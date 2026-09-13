@@ -30,16 +30,29 @@ UMAT/Abaqus 및 논문 작성 참고 GitHub 저장소 목록, 시작 체크리�
 
 # 별도 트랙: 주식·옵션 분석 (`trading/`)
 
-`trading/` 패키지와 `docs/trading/`, `.claude/skills/market-analysis/`는 **UMAT/CMC 연구와
-무관한 별도 작업**이다. 미국 주식 차트분석·옵션분석용 계산 라이브러리이며 위의 연구 규칙
+`trading/` 패키지와 `docs/trading/`, `.claude/skills/market-analysis/`,
+`.claude/skills/kr-leader/`는 **UMAT/CMC 연구와 무관한 별도 작업**이다. 위의 연구 규칙
 (Abaqus, 파라미터 피팅 등)이 적용되지 않는다. 서로 의존하지 않으므로 한쪽 작업이 다른 쪽에
 영향을 주지 않는다.
+
+두 갈래가 있다:
+
+- **미국 주식·옵션** — 차트분석과 옵션분석. 스킬 `market-analysis`,
+  모듈 `indicators`/`options`/`chains`.
+- **국내 주도주 매매** — 코스피·코스닥 주도섹터와 대장주, 데이트레이딩(첫 눌림·돌파·종가
+  베팅). 스킬 `kr-leader`("주식 에이전트 1번"), 모듈 `kr_market`/`kr_sector`/`kr_stock`/
+  `kr_intraday`, 어댑터 `kis_kr`. 사용법은
+  [`docs/trading/kr-leader.md`](docs/trading/kr-leader.md).
 
 - 순수 표준 라이브러리로 작성한다 (numpy/scipy 의존성 없음). 로컬 PC에서 clone 즉시 동작해야 한다.
 - 시세 조회는 MCP 커넥터가 담당하고, `trading/`은 계산만 한다. 이 패키지에 네트워크 호출을 넣지 않는다.
 - 계산 로직 수정 시 `python3 -m unittest discover -s trading/tests -t .`를 반드시 통과시킨다.
 - 주 데이터 소스는 **한국투자증권 MCP**다. 셋업은 [`docs/trading/kis-setup.md`](docs/trading/kis-setup.md),
-  어댑터는 `trading/kis.py`. 대안인 Alpha Vantage는 [`docs/trading/setup.md`](docs/trading/setup.md) 참고.
+  어댑터는 `trading/kis.py`(해외·국내 일봉)와 `trading/kis_kr.py`(국내 수급·분봉·순위·선물).
+  대안인 Alpha Vantage는 [`docs/trading/setup.md`](docs/trading/setup.md) 참고.
+- **검증되지 않은 기준선을 숫자로 지어내지 않는다.** 예: "시총 ○○억이면 거래대금 ○○억"
+  같은 임계값. 모르면 모른다고 답하고, `kr_stock.turnover_study()`처럼 사용자 자료로
+  직접 재는 경로를 제시한다.
 - 한투 경로는 **로컬 PC의 Claude Code CLI에서만 동작**한다. 원격 컨테이너는 증권사 API 호스트가 차단돼 있다.
 - 매매 규칙의 과거 성적을 말하려면 반드시 `trading/backtest.py`를 실제로 돌린 결과여야 한다.
   사용법과 해석 순서는 [`docs/trading/backtest.md`](docs/trading/backtest.md) 참고.

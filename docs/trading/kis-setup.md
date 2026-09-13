@@ -19,6 +19,9 @@
 시세 조회용 증권사(한투)와 실제 매매용 증권사는 달라도 된다. 조회는 한투 API로,
 매매는 쓰던 증권사에서 하면 된다.
 
+국내 **주도섹터·대장주 데이트레이딩**에 필요한 API와 수집 순서는 따로 정리해 두었다:
+[`docs/trading/kr-leader.md`](kr-leader.md) (스킬 `kr-leader` = 주식 에이전트 1번).
+
 첫 실행 프롬프트 예시 (v1.0 폴더에서 Claude Code를 열고):
 
 - 국내 검증: "docs/trading/backtest.md의 '후보군 일괄 검증' 절 순서대로 — 거래대금 상위
@@ -26,6 +29,7 @@
   run_batch로 돌려서 리포트"
 - 진입 점검표: "SOXX 일봉 300개랑 비교용 미국 지수 받아서 entry_checklist 돌려줘.
   계좌는 ○○원" (미국 종목의 비교 지수는 반드시 미국 지수)
+- 국내 주도주: "Ag 1로 오늘 코스피 주도섹터랑 대장주 뽑아줘" (스킬 `kr-leader`)
 
 ---
 
@@ -57,12 +61,16 @@
 ```bash
 git clone https://github.com/Kosmo610/v1.0
 cd v1.0
-git checkout claude/stock-trading-strategy-yven84   # 검증기·일괄검증·점검표가 있는 브랜치
+git checkout claude/korean-stock-agent-1-k16hny   # 국내 주도주(kr-*) 모듈까지 있는 브랜치
 python3 -m unittest discover -s trading/tests -t .
 ```
 
+검증기·일괄검증·점검표만 필요하면 `claude/stock-trading-strategy-yven84`도 된다
+(국내 주도섹터·대장주 모듈은 위 브랜치에만 있다).
+
 - [ ] 테스트가 전부 통과하는지 확인 (의존성 설치 불필요 — 순수 표준 라이브러리)
-- [ ] `python3 -m trading.demo` 로 파이프라인 동작 확인 (합성 데이터, 네트워크 불필요)
+- [ ] `python3 -m trading.demo` 로 미국 파이프라인 확인 (합성 데이터, 네트워크 불필요)
+- [ ] `python3 -m trading.demo_kr` 로 국내 주도주 파이프라인 확인
 
 ---
 
