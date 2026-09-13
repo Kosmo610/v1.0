@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import random
 
-from trading import backtest, chains, indicators, options
+from trading import backtest, chains, indicators, leveraged, options
 
 SEED = 42
 SPOT = 100.0
@@ -254,6 +254,51 @@ def backtest_section() -> None:
     print(backtest.format_report(result, baseline, block_size=10))
 
 
+def leveraged_section() -> None:
+    """배수·양방향 검증. 현물 검증기와 무엇이 달라지는지 보여주는 것이 목적이다.
+
+    같은 데이터·같은 눌림목 조건인데 배수가 붙으면 결과의 성격이 바뀐다. 확인할 것은
+    성적이 아니라 **리포트가 위험을 먼저 말하는가**다 — 손절 한 번이 계좌에서 차지한
+    비율, 강제청산 건수, 기대값과 누적수익률의 부호가 엇갈리는지.
+    """
+    bars = build_trending_ohlcv(700)
+    panel = backtest.build_panel(bars)
+    cfg = leveraged.LeverageConfig(
+        leverage=5.0,
+        stop_atr_mult=2.0,
+        target_atr_mult=None,
+        trail_atr_mult=2.0,
+        max_hold_bars=20,
+        maintenance_margin_ratio=0.5,   # 증권사 약관 값. 실제 값으로 바꿔야 한다
+        financing_apr=0.06,             # 예시 값
+        short_borrow_apr=0.02,          # 예시 값
+    )
+    print()
+    print(leveraged.format_risk_profile(leveraged.risk_profile(panel, cfg)))
+    print()
+    print(leveraged.format_leveraged_report(
+        leveraged.run_leveraged(
+            panel,
+            entry_long=leveraged.trend_pullback_long,
+            entry_short=leveraged.trend_bounce_short,
+            config=cfg,
+            exit_signal=leveraged.spike_exit(1.5),
+        )
+    ))
+
+    # 같은 흐름을 조금 비튼 두 번째 종목(티커 자리). "나눠 담으면 분산인가"를 계산으로 확인한다.
+    rng = random.Random(SEED + 2)
+    twin = {
+        k: (v if k == "date" else [x * (1 + rng.gauss(0, 0.002)) for x in v])
+        for k, v in bars.items()
+    }
+    print()
+    print(leveraged.format_correlation_matrix({
+        "TICK_A": panel,
+        "TICK_B": backtest.build_panel(twin),
+    }))
+
+
 def main() -> None:
     print("\n※ 합성 데이터입니다. 실제 분석에서는 MCP 커넥터 응답이 이 자리에 들어갑니다.\n")
     bars = build_ohlcv()
@@ -261,6 +306,7 @@ def main() -> None:
     rv20 = indicators.realized_volatility(bars["close"], 20)[-1]
     options_section(spot, rv20)
     backtest_section()
+    leveraged_section()
     print("\n" + "=" * 62)
     print("데이터 기준시각: 합성 데이터 (실제 분석 시 여기에 벤더 기준시각을 명시할 것)")
     print("=" * 62 + "\n")

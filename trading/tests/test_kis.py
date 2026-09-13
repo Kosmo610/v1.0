@@ -13,6 +13,7 @@ from trading.kis import (
     bars_from_dailyprice,
     chain_from_kis,
     check_option_scaling,
+    check_us_bars,
     contract_from_kis,
     enrich_kis_chain,
     parse_fostkcode_master,
@@ -417,6 +418,54 @@ class TestEndToEnd(unittest.TestCase):
         for e in enriched:
             self.assertIsNotNone(e.iv, f"IV 역산 실패: K={e.contract.strike}")
             self.assertAlmostEqual(e.iv, true_iv, places=3)
+
+
+class TestCheckUsBars(unittest.TestCase):
+    """미국 일봉 무결성 검사. 국내판과 달리 가격제한폭이 아니라 분할을 잡아야 한다."""
+
+    def _bars(self, closes, dates=None):
+        dates = dates or [f"2026010{i}" if i < 10 else f"202601{i}" for i in range(1, len(closes) + 1)]
+        return {
+            "date": dates,
+            "open": list(closes),
+            "high": [c * 1.01 for c in closes],
+            "low": [c * 0.99 for c in closes],
+            "close": list(closes),
+            "volume": [1000.0] * len(closes),
+        }
+
+    def test_clean_bars_pass(self):
+        self.assertEqual(check_us_bars(self._bars([100.0] * 5), min_bars=5), [])
+
+    def test_reverse_split_is_flagged_as_split_only(self):
+        # 1대 10 역분할: 종가가 하루 만에 10배가 된다 (KORU 2025-02-07 사례).
+        warns = check_us_bars(self._bars([10.0, 10.0, 100.0, 100.0]), min_bars=4)
+        self.assertTrue(any("분할 말고는 설명되지 않는" in w for w in warns), warns)
+
+    def test_forward_split_is_flagged_as_split_only(self):
+        warns = check_us_bars(self._bars([100.0, 100.0, 10.0, 10.0]), min_bars=4)
+        self.assertTrue(any("분할 말고는 설명되지 않는" in w for w in warns), warns)
+
+    def test_half_day_is_ambiguous_not_decided(self):
+        """-50%와 1대2 분할은 종가만으로 구분되지 않는다. 단정하지 않고 표시만 해야 한다."""
+        warns = check_us_bars(self._bars([100.0, 100.0, 50.0, 50.0]), min_bars=4)
+        self.assertTrue(any("가를 수 없다" in w for w in warns), warns)
+        self.assertTrue(any("분할 비율에 가까움" in w for w in warns), warns)
+        self.assertFalse(any("분할 말고는 설명되지 않는" in w for w in warns), warns)
+
+    def test_normal_volatility_is_not_flagged(self):
+        """미국주식에 30% 규칙을 적용하면 안 된다 — 35% 변동은 경고 대상이 아니다."""
+        warns = check_us_bars(self._bars([100.0, 100.0, 65.0, 65.0]), min_bars=4)
+        self.assertEqual(warns, [])
+
+    def test_unsorted_and_duplicate_dates(self):
+        bars = self._bars([100.0] * 3, dates=["20260103", "20260101", "20260101"])
+        warns = check_us_bars(bars, min_bars=3)
+        self.assertTrue(any("오름차순" in w for w in warns), warns)
+        self.assertTrue(any("두 번 이상" in w for w in warns), warns)
+
+    def test_empty_bars(self):
+        self.assertEqual(len(check_us_bars({"close": [], "date": []})), 1)
 
 
 if __name__ == "__main__":

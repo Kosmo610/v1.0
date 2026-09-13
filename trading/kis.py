@@ -304,6 +304,114 @@ def bars_from_dailyprice(rows: Iterable[dict[str, Any]]) -> dict[str, list[float
     }
 
 
+# 미국주식에는 하루 가격제한폭이 없다. 그래서 국내용 30% 검사를 그대로 쓸 수 없고,
+# 분할·역분할로 생긴 가짜 급등락은 "흔한 분할 비율에 가까운가"로 걸러야 한다.
+# 실제 사례: KORU(Direxion Daily MSCI South Korea Bull 3X)는 2025-02-07 종가 뒤
+# 1대 10 역분할을 했다. 수정 전 자료를 그대로 쓰면 그날 +900% 봉이 생기고, 그 자리에서
+# 숏이 전부 청산된 것처럼 계산된다.
+_COMMON_SPLIT_RATIOS = (2, 3, 4, 5, 6, 7, 8, 10, 15, 20)
+
+# 분할 비율로 인정할 오차. 배당락 등으로 정확히 정수배가 아닐 수 있다.
+_SPLIT_TOLERANCE = 0.03
+
+# 이 이상 움직인 날은 사람이 한 번 봐야 한다. 3배 ETF는 기초지수가 13%만 빠져도 40%가
+# 날아가므로 "이상값"이 아니라 "실제로 있었던 날"일 수 있다.
+_US_BIG_MOVE = 0.40
+
+# 이 배수를 넘으면 분할 말고는 설명이 안 된다. 3배 ETF조차 하루에 5배가 되려면 기초지수가
+# 130% 넘게 올라야 하기 때문이다. 반대로 1/5 이하도 마찬가지다.
+_SPLIT_ONLY_RATIO = 5.0
+
+
+def check_us_bars(bars: dict[str, list], min_bars: int = 250) -> list[str]:
+    """미국주식 일봉이 검증에 쓸 만한 상태인지 확인한다. `check_domestic_bars()`의 미국판.
+
+    국내판과 다른 점은 두 가지다:
+
+    1. **가격제한폭 검사를 하지 않는다.** 미국에는 하루 제한폭이 없어서, 30% 넘는 변동이
+       곧 자료 오류를 뜻하지 않는다. 특히 3배 레버리지 ETF는 정상적으로도 그만큼 움직인다.
+    2. **대신 분할·역분할을 따로 잡는다.** 하루 변동이 흔한 분할 비율(2·3·10배 등)에
+       가까우면 수정주가가 아닐 가능성을 경고한다.
+
+    빈 리스트가 나와야 정상이다. 경고가 있어도 계산은 진행되므로, 판단은 읽는 사람이 한다.
+    """
+    out: list[str] = []
+    closes = bars.get("close") or []
+    dates = bars.get("date") or []
+    highs, lows, opens = bars.get("high") or [], bars.get("low") or [], bars.get("open") or []
+    volumes = bars.get("volume") or []
+    n = len(closes)
+
+    if n == 0:
+        return ["일봉이 0건이다. 응답이 비었거나 필드명이 다르다."]
+    if n < min_bars:
+        out.append(
+            f"일봉이 {n}건으로 {min_bars}건 미만이다. 200일 평균 계산에 앞부분이 다 쓰여서 "
+            "신호가 나올 구간이 거의 남지 않는다. 날짜 구간을 나눠 더 받을 것."
+        )
+    if len(set(dates)) != len(dates):
+        out.append("같은 날짜가 두 번 이상 들어 있다. 페이지를 합칠 때 중복 제거가 안 됐다.")
+    if dates != sorted(dates):
+        out.append("날짜가 오름차순이 아니다. 이대로 계산하면 모든 지표가 시간을 거꾸로 읽는다.")
+
+    # 하루 변동이 큰 날은 "분할이냐 실제 급등락이냐"를 종가만으로는 가를 수 없다.
+    # -50%와 1대2 분할은 자료상 완전히 같은 모습이다. 그래서 **판정하지 않고 표시만 한다** —
+    # 어느 쪽인지는 사람이 분할 공시로 확인해야 한다.
+    suspects, split_only = [], []
+    for i in range(1, n):
+        if closes[i - 1] <= 0:
+            continue
+        ratio = closes[i] / closes[i - 1]
+        if abs(ratio - 1) <= _US_BIG_MOVE:
+            continue
+        near_split = any(
+            abs(ratio - r) <= r * _SPLIT_TOLERANCE
+            or abs(ratio - 1 / r) <= (1 / r) * _SPLIT_TOLERANCE
+            for r in _COMMON_SPLIT_RATIOS
+        )
+        label = f"{dates[i]}({(ratio - 1) * 100:+.0f}%"
+        label += ", 분할 비율에 가까움)" if near_split else ")"
+        suspects.append(label)
+        if ratio >= _SPLIT_ONLY_RATIO or ratio <= 1 / _SPLIT_ONLY_RATIO:
+            split_only.append(f"{dates[i]}({ratio:.2f}배)")
+
+    if suspects:
+        out.append(
+            f"하루 {_US_BIG_MOVE:.0%}를 넘는 변동이 {len(suspects)}일 있다 "
+            f"(예: {', '.join(suspects[:3])}). 미국에는 가격제한폭이 없고 3배 ETF는 "
+            "정상적으로도 이만큼 움직이므로, 이것만으로는 분할인지 실제 급등락인지 가를 수 "
+            "없다. 분할 공시로 확인할 것 — 수정 전 자료면 그날 가짜 급등락이 생기고 그 "
+            "자리에서 손절·청산된 것처럼 계산되고, 실제 급등락이면 배수 매매에서 그날 계좌가 "
+            "어떻게 됐을지를 먼저 봐야 한다."
+        )
+    if split_only:
+        out.append(
+            f"분할 말고는 설명되지 않는 변동이 {len(split_only)}일 있다 "
+            f"(예: {', '.join(split_only[:3])}). 수정주가로 다시 받아야 한다."
+        )
+
+    broken = [
+        dates[i]
+        for i in range(n)
+        if highs[i] < lows[i]
+        or not (lows[i] <= closes[i] <= highs[i])
+        or not (lows[i] <= opens[i] <= highs[i])
+    ]
+    if broken:
+        out.append(
+            f"고가·저가 범위가 맞지 않는 날이 {len(broken)}일 있다 "
+            f"(예: {', '.join(str(d) for d in broken[:3])}). 필드가 서로 뒤바뀌었을 수 있다."
+        )
+
+    halted = [dates[i] for i in range(n) if volumes[i] <= 0]
+    if halted:
+        out.append(
+            f"거래량이 0인 날이 {len(halted)}일 있다 (예: {', '.join(str(d) for d in halted[:3])}). "
+            "거래정지 구간이면 그 기간에는 실제로 사고팔 수 없었다."
+        )
+    return out
+
+
 def check_option_scaling(
     contracts: Sequence[Contract], spot: float
 ) -> list[str]:

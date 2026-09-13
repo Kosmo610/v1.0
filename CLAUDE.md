@@ -44,3 +44,8 @@ UMAT/Abaqus 및 논문 작성 참고 GitHub 저장소 목록, 시작 체크리�
 - 매매 규칙의 과거 성적을 말하려면 반드시 `trading/backtest.py`를 실제로 돌린 결과여야 한다.
   사용법과 해석 순서는 [`docs/trading/backtest.md`](docs/trading/backtest.md) 참고.
   파라미터를 바꿔가며 최고 성적을 고르는 탐색은 하지 않는다(과최적화).
+- `backtest.py`는 **현물·롱 전용**이다. 배수(레버리지)나 숏이 걸린 매매는 `trading/leveraged.py`로
+  돌린다. 두 검증기를 섞지 않는다 — 전제가 다르면 숫자의 뜻도 다르다.
+- 미국 주식을 배수 상품으로 매매하는 트랙(롱·숏 추세매매, 5배)의 규칙 기록과 확인이 필요한
+  항목은 [`docs/trading/us-futures-strategy.md`](docs/trading/us-futures-strategy.md)에 있다.
+  증거금·이자·청산 기준은 **모르는 값을 채우지 않고** 0/None으로 두고 경고를 띄운다.
