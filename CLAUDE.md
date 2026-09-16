@@ -30,9 +30,10 @@ UMAT/Abaqus 및 논문 작성 참고 GitHub 저장소 목록, 시작 체크리�
 
 # 별도 트랙: 주식·옵션 분석 (`trading/`)
 
-`trading/` 패키지와 `docs/trading/`, `.claude/skills/market-analysis/`는 **UMAT/CMC 연구와
-무관한 별도 작업**이다. 미국 주식 차트분석·옵션분석용 계산 라이브러리이며 위의 연구 규칙
-(Abaqus, 파라미터 피팅 등)이 적용되지 않는다. 서로 의존하지 않으므로 한쪽 작업이 다른 쪽에
+`trading/` 패키지와 `docs/trading/`, `.claude/skills/market-analysis/`,
+`.claude/skills/us-swing-trade/`는 **UMAT/CMC 연구와 무관한 별도 작업**이다. 주식 차트분석·
+옵션분석·매매규칙 검증용 계산 라이브러리이며 위의 연구 규칙(Abaqus, 파라미터 피팅 등)이
+적용되지 않는다. 서로 의존하지 않으므로 한쪽 작업이 다른 쪽에
 영향을 주지 않는다.
 
 - 순수 표준 라이브러리로 작성한다 (numpy/scipy 의존성 없음). 로컬 PC에서 clone 즉시 동작해야 한다.
@@ -44,3 +45,19 @@ UMAT/Abaqus 및 논문 작성 참고 GitHub 저장소 목록, 시작 체크리�
 - 매매 규칙의 과거 성적을 말하려면 반드시 `trading/backtest.py`를 실제로 돌린 결과여야 한다.
   사용법과 해석 순서는 [`docs/trading/backtest.md`](docs/trading/backtest.md) 참고.
   파라미터를 바꿔가며 최고 성적을 고르는 탐색은 하지 않는다(과최적화).
+
+매매 방식은 시장별로 **두 갈래**이고 규칙이 서로 다르다. 섞어 쓰지 않는다.
+
+| | 국내 주식 | 미국 주식·ETF |
+|---|---|---|
+| 방식 | 눌림 매매 (예약 주문) | 급락 후 3~10일 반등 스윙 / 장중 단타 |
+| 결정 기록 | [`docs/trading/strategy-choice.md`](docs/trading/strategy-choice.md) | [`docs/trading/us-swing.md`](docs/trading/us-swing.md) |
+| 진입 조건 | `backtest.trend_pullback_rs()` | `swing.deep_drop_bounce()` |
+| 진입 점검표 | `checklist.entry_checklist()` | `swing.bounce_checklist()` |
+| 스킬 | `market-analysis` | `us-swing-trade` |
+
+- 레버리지 상품(SOXL·GDXU 등)은 **"지수의 3배"가 아니라 "하루 등락의 3배"**다. 보유 일수가
+  늘면 명목 배수와 실제 수익률이 벌어지므로 `trading/leveraged.py`로 먼저 계산한다.
+  "무조건 녹는다"는 틀린 설명이다 — 한 방향으로 밀면 배수보다 더 번다.
+- 분봉 계산은 `trading/intraday.py`를 쓴다. 세션(하루) 경계를 모르는 함수를 분봉에 쓰면
+  밤사이 갭이 장중 이동으로 섞여 조용히 틀린 값이 나온다.
