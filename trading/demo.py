@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import random
 
-from trading import backtest, chains, indicators, options
+from trading import backtest, chains, checklist, indicators, leveraged, options, swing
 
 SEED = 42
 SPOT = 100.0
@@ -67,6 +67,41 @@ def build_trending_ohlcv(n: int = 700) -> dict[str, list[float]]:
         volumes.append(rng.uniform(8e5, 2.5e6))
     return {
         "date": [f"T{i:04d}" for i in range(n)],
+        "open": opens,
+        "close": closes,
+        "high": highs,
+        "low": lows,
+        "volume": volumes,
+    }
+
+
+def build_dip_ohlcv(n: int = 700) -> dict[str, list[float]]:
+    """급락 후 반등 셋업이 발동하도록, 상승 추세에 짧고 깊은 하락을 주기적으로 넣은 시계열.
+
+    `build_trending_ohlcv()`의 되돌림은 완만해서 "하루 변동폭의 3배 이상 하락 + 과매도"를
+    같이 만족하는 봉이 거의 없다. 여기서는 50봉마다 6봉짜리 급락을 넣는다.
+
+    **셋업에 맞게 만든 데이터라는 점을 잊지 말 것.** 아래 리포트의 성적은 규칙의 우위가
+    아니라 데이터를 그렇게 만든 결과다. 확인할 것은 숫자가 아니라 절차다 — 표본이 적으면
+    적다고 경고가 붙는지, 무작위 진입과 비교되는지.
+    """
+    rng = random.Random(SEED + 2)
+    opens, closes, highs, lows, volumes = [], [], [], [], []
+    price = 50.0
+    for i in range(n):
+        prev = price
+        in_drop = i % 50 >= 44          # 44봉 상승 뒤 6봉 급락
+        drift = -0.040 if in_drop else 0.0070
+        vol = 0.022 if in_drop else 0.011
+        price *= math.exp(drift + rng.gauss(0, vol))
+        opens.append(prev * (1 + rng.gauss(0, 0.004)))
+        closes.append(price)
+        span = price * vol
+        highs.append(max(opens[-1], price) + rng.uniform(0, span))
+        lows.append(min(opens[-1], price) - rng.uniform(0, span))
+        volumes.append(rng.uniform(8e5, 2.5e6))
+    return {
+        "date": [f"S{i:04d}" for i in range(n)],
         "open": opens,
         "close": closes,
         "high": highs,
@@ -254,6 +289,39 @@ def backtest_section() -> None:
     print(backtest.format_report(result, baseline, block_size=10))
 
 
+def swing_section() -> None:
+    """급락 후 짧은 반등(3~10일) 셋업 — 미국 현물 전용 경로.
+
+    위 `backtest_section()`이 "오르는 흐름의 눌림"을 사는 규칙이라면 이쪽은 "많이 떨어진
+    뒤 멈추는 자리"를 사는 규칙이다. 셋이 순서대로 나온다:
+
+    1. 규칙 검증 (무작위 진입 비교 포함)
+    2. 오늘자 진입 점검표 — 레버리지·실적 일정을 안 주면 '보류'로 남는다
+    3. 레버리지 상품으로 같은 기간을 보유했을 때의 복리 차이
+    """
+    bars = build_dip_ohlcv(700)
+    panel = backtest.build_panel(bars)
+
+    # 수수료는 필수 인자다. 여기 0.0005는 예시 숫자이지 권장값이 아니다 —
+    # 실제로는 증권사 거래내역에서 확인한 값을 넣어야 한다.
+    config = swing.short_swing_config(0.0005)
+    result = backtest.run(panel, swing.deep_drop_bounce, config)
+    baseline = backtest.random_baseline(panel, result, trials=50, seed=SEED)
+    print()
+    print(backtest.format_report(result, baseline, block_size=10))
+
+    print()
+    print(checklist.format_checklist(
+        swing.bounce_checklist(panel, account_equity=10_000.0)
+    ))
+
+    print()
+    print("레버리지 상품으로 같은 기간을 들고 있었다면")
+    print("-" * 66)
+    rv = indicators.realized_volatility(bars["close"], 20)[-1]
+    print(leveraged.format_leverage_note(bars["close"], 3, 5, sigma_annual=rv))
+
+
 def main() -> None:
     print("\n※ 합성 데이터입니다. 실제 분석에서는 MCP 커넥터 응답이 이 자리에 들어갑니다.\n")
     bars = build_ohlcv()
@@ -261,6 +329,7 @@ def main() -> None:
     rv20 = indicators.realized_volatility(bars["close"], 20)[-1]
     options_section(spot, rv20)
     backtest_section()
+    swing_section()
     print("\n" + "=" * 62)
     print("데이터 기준시각: 합성 데이터 (실제 분석 시 여기에 벤더 기준시각을 명시할 것)")
     print("=" * 62 + "\n")
